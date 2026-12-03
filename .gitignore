@@ -1,6 +1,3 @@
 node_modules/
-.npm-cache/
 dist/
-.sites-runtime/
-.wrangler/
-*.sqlite
+.vercel/

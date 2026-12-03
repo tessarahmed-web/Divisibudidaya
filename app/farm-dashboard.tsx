@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { clearSession, getSession } from "./gas-api";
 import type { FormEvent } from "react";
 import { CultivationOverview } from "./cultivation-overview";
 import { FarmerHistory } from "./farmer-history";
@@ -979,9 +980,16 @@ export default function FarmDashboard() {
           <div className="topbar-right">
             <span className="topbar-avatar"><Icon name="user" /></span>
             <div className="topbar-identity">
-              <strong>Tim Budidaya</strong>
+              <strong>{getSession()?.user.nama ?? "Tim Budidaya"}</strong>
               <small>Ruang kerja</small>
             </div>
+            <button
+              className="topbar-logout"
+              type="button"
+              onClick={() => { clearSession(); window.location.reload(); }}
+            >
+              Keluar
+            </button>
           </div>
         </header>
 
