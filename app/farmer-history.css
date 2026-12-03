@@ -1,0 +1,106 @@
+.farmer-history {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 0.55rem;
+  min-width: 0;
+}
+
+.farmer-history h3 { font-size: 0.92rem; }
+
+.farmer-history-amounts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.25rem), 1fr));
+  gap: 0.55rem 0.75rem;
+  margin: 0;
+}
+
+.farmer-history > .farmer-history-amounts {
+  padding: 0.65rem;
+  border-radius: 0.5rem;
+  background: #edf4e9;
+}
+
+.farmer-history-amounts dt,
+.farmer-history-entry-heading p,
+.farmer-history-note,
+.farmer-history-empty,
+.farmer-history-more span {
+  color: var(--muted);
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+.farmer-history-amounts dd {
+  margin: 0.2rem 0 0;
+  font-size: 0.88rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.farmer-history .farmer-history-tabs { padding: 0; }
+
+.farmer-history-content,
+.farmer-history-plot,
+.farmer-history-list,
+.farmer-history-entry {
+  display: grid;
+  gap: 0.6rem;
+  min-width: 0;
+}
+
+.farmer-history-content { gap: 0.9rem; }
+
+.farmer-history-plot h4 {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.5rem;
+  margin: 0;
+  font-size: 0.88rem;
+  overflow-wrap: anywhere;
+}
+
+.farmer-history-plot h4 span { color: var(--muted); font-size: 0.75rem; font-weight: 600; }
+.farmer-history-plot .record-link { text-decoration: underline; text-underline-offset: 0.19em; }
+.farmer-history-list, .farmer-history-deductions { margin: 0; padding: 0; list-style: none; }
+
+.farmer-history-entry {
+  padding: 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  background: #f8faf6;
+  overflow-wrap: anywhere;
+}
+
+.farmer-history-entry.is-voided { background: var(--surface); }
+
+.farmer-history-entry-heading,
+.farmer-history-deductions li,
+.farmer-history-more {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.farmer-history-entry-heading strong { font-size: 0.9rem; }
+.farmer-history-entry-heading p { margin-top: 0.12rem; }
+.farmer-history-entry-heading .status-badge { flex: none; }
+
+.farmer-history-deductions {
+  padding-top: 0.3rem;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.farmer-history-deductions li { padding: 0.2rem 0; }
+.farmer-history-deductions strong { flex: none; color: var(--ink); }
+.farmer-history-note { white-space: pre-wrap; }
+.farmer-history-more { flex-wrap: wrap; align-items: center; }
+.farmer-history-more .button, .farmer-history-load .button { min-height: 2.25rem; font-size: 0.8rem; }
+.farmer-history-load { display: grid; justify-items: start; gap: 0.5rem; }
+.farmer-history .farmer-history-load .notice { margin: 0; }
