@@ -1,3 +1,5 @@
+import { admin, role, money, editable } from "./gas-api";
+import { Accounts, labels } from "./access";
 import { useEffect, useRef, useState } from "react";
 import { clearSession, getSession } from "./gas-api";
 import type { FormEvent } from "react";
@@ -85,6 +87,7 @@ function Icon({ name }: { name: keyof typeof ICONS }) {
 }
 
 const VIEWS = {
+  akses: { label: "Akun & aktivitas", icon: "users" },
   ringkasan: { label: "Ringkasan", icon: "grid" },
   monitoring: { label: "Monitoring", icon: "activity" },
   petani: { label: "Petani Mitra", icon: "users" },
@@ -119,10 +122,13 @@ const INSPECTION_CONDITIONS: Record<Inspection["condition"], string> = {
   kritis: "Kritis",
 };
 
+function allowed(view: View) { return view === "akses" ? admin() : view !== "saprodi" || money(); }
+
 function getRoute(): Route {
   if (typeof window === "undefined") return { view: "ringkasan" };
   const [name, query] = window.location.hash.slice(1).split("?", 2);
   const view = Object.hasOwn(VIEWS, name) ? name as View : "ringkasan";
+  if (!allowed(view)) return { view: "ringkasan" };
   if (view !== "kalender") return { view };
   const params = new URLSearchParams(query);
   const plotScopeId = params.get("plotId") || undefined;
@@ -248,7 +254,7 @@ function EmptyState({
       <div className="empty-icon"><Icon name={kind === "farmers" ? "users" : "plot"} /></div>
       <h3>{title}</h3>
       <p>{description}</p>
-      <button className="button button-secondary" type="button" onClick={filtered ? onClear : onAdd}>
+      <button className="button button-secondary" type="button" hidden={!filtered && !editable()} onClick={filtered ? onClear : onAdd}>
         {filtered ? "Hapus filter" : "Tambah " + RECORD_NAMES[kind]}
       </button>
     </div>
@@ -338,7 +344,7 @@ function RecordTable({
                   <button
                     className="action-button"
                     type="button"
-                    aria-label={"Edit " + record.name}
+                    hidden={!editable(record)} aria-label={"Edit " + record.name}
                     title="Edit"
                     onClick={() => onEdit(kind, record.id)}
                   >
@@ -588,6 +594,7 @@ export default function FarmDashboard() {
     setLocating(false);
     setLocationMessage("");
     setDraft(makeDraft(nextKind, record));
+    if (mode === "delete" && !admin() || mode === "edit" && !editable(record)) return;
     setModal({ mode, kind: nextKind, id });
   }
 
@@ -848,7 +855,7 @@ export default function FarmDashboard() {
       : modal.mode === "detail"
         ? selectedRecord?.name ?? "Detail " + RECORD_NAMES[modal.kind]
         : (modal.id ? "Edit " : "Tambah ") + RECORD_NAMES[modal.kind];
-  const canAdd = !loading && !loadError;
+  const canAdd = editable() && !loading && !loadError;
   const plotNeedsFarmer = modal?.mode === "edit" && modal.kind === "plots" && !registry.farmers.length;
   const usesMonitoring = view !== "peta";
   const operationLoading = loading || (usesMonitoring && monitoringLoading);
@@ -860,7 +867,7 @@ export default function FarmDashboard() {
   }
 
   return (
-    <div className="app-shell">
+    <div className={"app-shell access-" + role()}>
       {mobileMenu && <button className="sidebar-scrim" type="button" aria-label="Tutup menu" onClick={() => setMobileMenu(false)} />}
       <aside className={"sidebar" + (mobileMenu ? " is-open" : "")} id="sidebar">
         <div className="brand">
@@ -872,7 +879,7 @@ export default function FarmDashboard() {
         </div>
         <nav className="nav" aria-label="Navigasi utama">
           <p className="nav-label">Budidaya</p>
-          {(Object.entries(VIEWS) as [View, typeof VIEWS[View]][]).map(([key, item]) => (
+          {(Object.entries(VIEWS) as [View, typeof VIEWS[View]][]).filter(([key]) => allowed(key)).map(([key, item]) => (
             <button
               className={"nav-button" + (view === key ? " is-active" : "")}
               type="button"
@@ -917,7 +924,7 @@ export default function FarmDashboard() {
             <span className="topbar-avatar"><Icon name="user" /></span>
             <div className="topbar-identity">
               <strong>{getSession()?.user.nama ?? "Tim Budidaya"}</strong>
-              <small>Ruang kerja</small>
+              <small>{labels[role()!]}</small>
             </div>
             <button
               className="topbar-logout"
@@ -930,7 +937,7 @@ export default function FarmDashboard() {
         </header>
 
         <main className="main-content">
-          {view === "ringkasan" ? (
+          {view === "akses" ? <Accounts /> : view === "ringkasan" ? (
             <>
               <section className="hero" aria-labelledby="hero-title">
                 <div className="hero-content">
@@ -940,10 +947,10 @@ export default function FarmDashboard() {
                     Pantau data petani, kondisi petak, dan jadwal panen Sirtanio.
                   </p>
                   <div className="hero-actions">
-                    <button className="button button-primary" type="button" disabled={!canAdd} onClick={() => openModal("edit", "farmers")}>
+                    <button className="button button-primary" type="button" hidden={!editable()} disabled={!canAdd} onClick={() => openModal("edit", "farmers")}>
                       <Icon name="plus" /> Tambah petani
                     </button>
-                    <button className="button button-secondary" type="button" disabled={!canAdd} onClick={() => openModal("edit", "plots")}>
+                    <button className="button button-secondary" type="button" hidden={!editable()} disabled={!canAdd} onClick={() => openModal("edit", "plots")}>
                       <Icon name="plus" /> Tambah lahan
                     </button>
                   </div>
@@ -1036,7 +1043,7 @@ export default function FarmDashboard() {
                       : "Catat titik lokasi, luas, pemilik, dan pengelola setiap petak."}
                   </p>
                 </div>
-                <button className="button button-primary" type="button" disabled={!canAdd} onClick={() => openModal("edit", kind)}>
+                <button className="button button-primary" type="button" hidden={!editable()} disabled={!canAdd} onClick={() => openModal("edit", kind)}>
                   <Icon name="plus" /> Tambah {RECORD_NAMES[kind]}
                 </button>
               </div>
@@ -1134,7 +1141,7 @@ export default function FarmDashboard() {
               onSave={saveMonitoring}
               onDelete={deleteMonitoring}
               onOpenPlots={() => navigate("lahan")}
-              onEditPlot={(id: string) => openModal("edit", "plots", id)}
+              onEditPlot={(id: string) => openModal("detail", "plots", id)}
             />
           )}
         </main>
@@ -1340,13 +1347,13 @@ export default function FarmDashboard() {
                   </div>
                 )}
                 {"phone" in selectedRecord && (
-                  <FarmerHistory key={selectedRecord.id} farmer={selectedRecord} registry={registry} monitoring={monitoring} onOpenPlot={(id) => openModal("detail", "plots", id)} />
+                  <>{money() && <FarmerHistory key={selectedRecord.id} farmer={selectedRecord} registry={registry} monitoring={monitoring} onOpenPlot={(id) => openModal("detail", "plots", id)} />}</>
                 )}
                 <div className="dialog-actions">
-                  <button className="button danger-button" type="button" onClick={() => openModal("delete", modal.kind, selectedRecord.id)}>
+                  <button className="button danger-button" type="button" hidden={!admin()} onClick={() => openModal("delete", modal.kind, selectedRecord.id)}>
                     <Icon name="trash" /> Hapus
                   </button>
-                  <button className="button button-primary" type="button" onClick={() => openModal("edit", modal.kind, selectedRecord.id)}>Edit data</button>
+                  <button className="button button-primary" type="button" hidden={!editable(selectedRecord)} onClick={() => openModal("edit", modal.kind, selectedRecord.id)}>Edit data</button>
                 </div>
               </div>
             )}

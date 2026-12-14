@@ -14,7 +14,7 @@ Pendataan petani mitra, lahan, musim tanam, kondisi lahan, pinjaman saprodi, pan
 1. Buat Google Sheets baru, misalnya `Sirtanio Budidaya - Data`.
 2. Buka **Ekstensi > Apps Script**. Hapus isi `Code.gs`, lalu tempel seluruh isi `apps-script/Code.gs`.
 3. Simpan. Pilih fungsi `setup` di toolbar lalu klik **Jalankan**, dan izinkan akses yang diminta.
-   Ini membuat semua tab, folder foto di Drive, dan pengguna awal **ID `admin` / PIN `1234`**.
+   Ini membuat tab dan folder foto. Buat akun pertama sesuai petunjuk di bawah.
 4. Klik **Deploy > Deployment baru > Aplikasi web**:
    - Jalankan sebagai: **Saya**
    - Yang memiliki akses: **Siapa saja**
@@ -25,16 +25,14 @@ Pendataan petani mitra, lahan, musim tanam, kondisi lahan, pinjaman saprodi, pan
 2. Push ke GitHub, lalu import repo ke Vercel. Vercel otomatis mengenali Vite (build `npm run build`, output `dist`).
 
 ## Mengatur pengguna
-Di tab `Pengguna`, satu baris untuk satu orang:
+Untuk pemasangan baru, isi satu akun awal pada tab Pengguna dengan ID unik, nama, PIN acak 8–16 digit sebagai teks, aktif ya dan role admin. Login pertama mengubah PIN menjadi hash. Gunakan menu **Akun & aktivitas** untuk mengelola akun berikutnya, termasuk reset PIN dan penonaktifan. Perubahan akun membatalkan sesi lama.
 
-| id | nama | pin | aktif |
-|---|---|---|---|
-| budi | Budi Santoso | 4821 | ya |
+- admin mengelola semua data, akun, persetujuan saprodi, dan log.
+- field dapat menambah dan mengedit catatan operasional sendiri sebelum terkunci. Nilai transaksi tidak dikirim.
+- finance mengelola harga, pinjaman, dan pembayaran. Rekomendasi yang ditautkan harus disetujui Super Admin.
+- viewer hanya menerima ringkasan agregat.
 
-- Ketik PIN biasa. Setelah orang itu login pertama kali, PIN otomatis berubah jadi kode acak (`h:...`) supaya tidak terbaca.
-- Lupa PIN? Hapus kodenya, ketik PIN baru.
-- Nonaktifkan seseorang dengan mengisi `aktif` = `tidak`. Sesinya langsung putus.
-- **Segera ganti PIN `admin`.**
+Kolom created_by, created_by_name, created_wib dan padanannya updated_* mengikuti sesi pengguna. Waktu numerik tetap disimpan dalam milidetik. Log Aktivitas mencatat perubahan lewat aplikasi, termasuk penghapusan. Edit langsung di spreadsheet berada di luar pencatatan aplikasi.
 
 ## Penting
 - **Jangan beri akses edit ke file Sheets selain admin.** Aturan pengaman, misalnya pembayaran tidak bisa diedit dan hanya bisa dibatalkan, atau panen yang sudah dibayar tidak bisa dihapus, hanya berlaku lewat web. Siapa pun yang punya akses edit bisa mengubah sheet langsung.

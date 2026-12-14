@@ -1,3 +1,4 @@
+import { editable } from "./gas-api";
 import { useId } from "react";
 import { isActiveSeason, STAGE_LABELS } from "./operations-types";
 import type { Monitoring, Plot, Season } from "./operations-types";
@@ -76,7 +77,7 @@ export function PlotSeasonPanel({ plot, monitoring, loading, onNavigate }: {
     <section className="plot-season-panel" aria-labelledby={headingId}>
       <div className="plot-season-panel-heading">
         <h3 id={headingId}>Musim tanam</h3>
-        <a className="button button-primary plot-season-small" href={plotSeasonHref(plot.id, "new")} onClick={onNavigate}>
+        <a className="button button-primary plot-season-small" hidden={!editable()} href={plotSeasonHref(plot.id, "new")} onClick={onNavigate}>
           Tambah musim tanam
         </a>
       </div>

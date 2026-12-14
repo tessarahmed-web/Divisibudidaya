@@ -1,3 +1,4 @@
+import { admin, editable } from "./gas-api";
 import { useEffect, useId, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { InspectionDamageChart } from "./inspection-damage-chart";
@@ -301,7 +302,7 @@ function PlotSeasonList({ seasons, today, onEntry }: {
               </dl>
               <div className="ops-field-actions">
                 <button className="button button-secondary" type="button" aria-label={`Detail musim ${seasonLabel(season)}`} onClick={() => onEntry(season, "detail")}>Detail</button>
-                <button className="button button-secondary" type="button" aria-label={`Edit musim ${seasonLabel(season)}`} onClick={() => onEntry(season, "edit")}>Edit</button>
+                <button className="button button-secondary" type="button" hidden={!editable(season)} aria-label={`Edit musim ${seasonLabel(season)}`} onClick={() => onEntry(season, "edit")}>Edit</button>
               </div>
             </li>
           ))}
@@ -750,7 +751,7 @@ export function FieldOperations({
       const entry = monitoring.seasons.find((season) => season.id === initialSeasonId && season.plotId === scopedPlot.id);
       return entry ? { kind: "seasons", mode: "detail", entry } : undefined;
     }
-    return createSeasonOnOpen ? { kind: "seasons", mode: "edit" } : undefined;
+    return editable() && createSeasonOnOpen ? { kind: "seasons", mode: "edit" } : undefined;
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -825,7 +826,7 @@ export function FieldOperations({
           <div className="ops-field-actions">
             {isScopedCalendar && <a className="button button-secondary" href="#kalender">Kalender semua petak</a>}
             {canAddEntry ? (
-              <button className="button button-primary" type="button" onClick={() => selectEditor({ kind: currentKind, mode: "edit" })}>
+              <button className="button button-primary" type="button" hidden={!editable()} onClick={() => selectEditor({ kind: currentKind, mode: "edit" })}>
                 <FieldIcon name="plus" /> {isCalendar ? "Tambah musim tanam" : "Catat pengamatan"}
               </button>
             ) : !isScopedCalendar && onOpenPlots && (
@@ -888,8 +889,8 @@ export function FieldOperations({
                   onEditPlot={onEditPlot ? (id) => { closeEditor(); onEditPlot(id); } : undefined}
                 />
                 <div className="dialog-actions">
-                  <button className="button danger-button" type="button" onClick={() => selectEditor({ ...activeEditor, mode: "delete" })}>Hapus</button>
-                  <button className="button button-primary" type="button" onClick={() => selectEditor({ ...activeEditor, mode: "edit" })}>Edit data</button>
+                  <button className="button danger-button" type="button" hidden={!admin()} onClick={() => selectEditor({ ...activeEditor, mode: "delete" })}>Hapus</button>
+                  <button className="button button-primary" type="button" hidden={!editable(activeEditor.entry)} onClick={() => selectEditor({ ...activeEditor, mode: "edit" })}>Edit data</button>
                 </div>
               </>
             )}

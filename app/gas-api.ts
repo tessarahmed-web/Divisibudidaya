@@ -7,7 +7,8 @@ const TOKEN_KEY = "sirtanio-budidaya-token";
 const USER_KEY = "sirtanio-budidaya-user";
 let monitoringReady = false;
 
-export type SessionUser = { id: string; nama: string };
+export type Role = "admin" | "field" | "finance" | "viewer";
+export type SessionUser = { role: Role; id: string; nama: string };
 
 function storage(): Storage | null {
   try {
@@ -21,7 +22,7 @@ export function getSession(): { token: string; user: SessionUser } | null {
   const store = storage();
   const token = store?.getItem(TOKEN_KEY);
   const user = store?.getItem(USER_KEY);
-  if (!token || !user) return null;
+  if (!token || !user || !JSON.parse(user)?.role) return null;
   try {
     return { token, user: JSON.parse(user) as SessionUser };
   } catch {
@@ -145,3 +146,10 @@ function jsonResponse(status: number, data: unknown) {
 }
 
 window.fetch = apiFetch as typeof fetch;
+
+export const role = () => getSession()?.user.role;
+export const admin = () => role() === "admin";
+export const money = () => admin() || role() === "finance";
+export function editable(row?: { createdBy?: string }) {
+  return admin() || (role() === "field" && (!row || (!!row.createdBy && row.createdBy === getSession()?.user.id)));
+}

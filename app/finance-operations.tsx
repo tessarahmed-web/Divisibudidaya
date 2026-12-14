@@ -1,3 +1,4 @@
+import { admin, role, money, editable } from "./gas-api";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, InputHTMLAttributes } from "react";
 import { HarvestPayments } from "./harvest-payments";
@@ -459,7 +460,7 @@ function HarvestFields({ record, registry, monitoring, selectedPlot }: {
             onChange={(event) => setEstimated(event.target.value)}
             help={snapshot ? "Perkiraan tersimpan saat panen ini dicatat." : seasonEstimate == null ? undefined : "Mengikuti potensi hasil musim tanam."} />
           <InputField label="Hasil timbang (kg)" name="actualKg" inputMode="decimal" value={actual} onChange={(event) => setActual(event.target.value)} />
-          <InputField label="Harga kontrak (Rp/kg)" name="pricePerKg" inputMode="decimal" value={price} onChange={(event) => setPrice(event.target.value)} />
+          {money() && <InputField label="Harga kontrak (Rp/kg)" name="pricePerKg" inputMode="decimal" value={price} onChange={(event) => setPrice(event.target.value)} />}
         </div>
         {(expectedValue !== null || actualValue !== null) && (
           <div className="operation-total" aria-live="polite">
@@ -571,7 +572,7 @@ export function FinanceOperations({ view, registry, monitoring, onSave, onDelete
   ) : [];
   const requestsByKey = new Map(requests.map((request) => [requestKey(request), request]));
   const usedRequests = new Set(monitoring.loans.map((loan) => loan.recommendationId));
-  const pendingRequests = requests.filter((request) => plots.has(request.inspection.plotId) && !usedRequests.has(request.recommendation.id));
+  const pendingRequests = requests.filter((request) => (admin() || request.inspection.approved?.includes(request.recommendation.id)) && plots.has(request.inspection.plotId) && !usedRequests.has(request.recommendation.id));
   const shownRequests = pendingRequests.filter(({ inspection, recommendation }) => {
     const plot = plots.get(inspection.plotId);
     if (!plot || (plotFilter && plot.id !== plotFilter) || (farmerFilter && !belongsToFarmer(plot, farmerFilter))) return false;
@@ -682,6 +683,9 @@ export function FinanceOperations({ view, registry, monitoring, onSave, onDelete
           }
           await onSave(kind, loan, id);
         } else {
+          if (role() === "finance") {
+            await onSave(kind, { pricePerKg: requiredNumber(data, "pricePerKg", "Harga kontrak") }, id);
+          } else {
           const harvest = readHarvest(data);
           const receipt = data.get("receipt");
           if (receipt instanceof File && receipt.name) {
@@ -695,6 +699,7 @@ export function FinanceOperations({ view, registry, monitoring, onSave, onDelete
             await onSave(kind, upload, id);
           } else {
             await onSave(kind, harvest, id);
+          }
           }
         }
       }
@@ -716,7 +721,7 @@ export function FinanceOperations({ view, registry, monitoring, onSave, onDelete
     return (
       <tr key={record.id}>
         <td>
-          <button className="record-link" type="button" onClick={() => openEditor("form", record)}>
+          <button className="record-link" disabled={!money() && !editable(record)} type="button" onClick={() => openEditor("form", record)}>
             {isLoan(record) ? record.item : dateLabel(record.date)}
           </button>
           <small className="cell-subtext">
@@ -765,10 +770,10 @@ export function FinanceOperations({ view, registry, monitoring, onSave, onDelete
         )}
         <td>
           <div className="operation-record-actions">
-            <button className="action-button" type="button" aria-label={"Edit " + editLabel} title="Edit" onClick={() => openEditor("form", record)}>
+            <button className="action-button" type="button" hidden={!money() && !editable(record)} aria-label={"Edit " + editLabel} title="Edit" onClick={() => openEditor("form", record)}>
               <FinanceIcon name="pencil" />
             </button>
-            {!isLoan(record) && (
+            {money() && !isLoan(record) && (
               <button className="button button-secondary" type="button" onClick={() => openPayments(record)}>Pembayaran</button>
             )}
           </div>
@@ -791,7 +796,7 @@ export function FinanceOperations({ view, registry, monitoring, onSave, onDelete
           <h1>{loansView ? "Saprodi & pinjaman" : "Operasional panen"}</h1>
           <p>{loansView ? "Verifikasi rekomendasi pengamatan dan catat transaksi saprodi per petani." : "Kelola jadwal, hasil timbang, dan harga kontrak tiap petak."}</p>
         </div>
-        <button className="button button-primary" type="button" disabled={!canCreate} onClick={() => openEditor("form")}>
+        <button hidden={!loansView && role() === "finance"} className="button button-primary" type="button" disabled={!canCreate} onClick={() => openEditor("form")}>
           <FinanceIcon name="plus" /> {createLabel}
         </button>
       </div>
@@ -866,6 +871,12 @@ export function FinanceOperations({ view, registry, monitoring, onSave, onDelete
                         <strong>{item} · {requestedQuantity(recommendation)}</strong>
                         <small>{farmers.get(farmerId)?.name} · {plot?.name} · Pengamatan {dateLabel(inspection.date)}</small>
                       </div>
+                      {!inspection.approved?.includes(recommendation.id) && admin() &&
+                        <button className="button button-primary" type="button" onClick={async () => {
+                          const response = await fetch("/api/approve", { method: "POST", body: JSON.stringify({ inspectionId: inspection.id, recommendationId: recommendation.id }) });
+                          if (response.ok) window.location.reload();
+                          else window.alert((await response.json()).error);
+                        }}>Setujui</button>}
                       <button className="button button-secondary" type="button" aria-label={"Verifikasi " + item}
                         onClick={() => openEditor("form", undefined, { farmerId, request })}>
                         Verifikasi
@@ -905,7 +916,7 @@ export function FinanceOperations({ view, registry, monitoring, onSave, onDelete
             {hasFilter ? (
               <button className="button button-secondary" type="button" onClick={resetFilters}>Hapus filter</button>
             ) : canCreate ? (
-              <button className="button button-secondary" type="button" onClick={() => openEditor("form")}>{createLabel}</button>
+              <button className="button button-secondary" type="button" hidden={!loansView && role() === "finance"} onClick={() => openEditor("form")}>{createLabel}</button>
             ) : !loansView && onOpenPlots && (
               <button className="button button-secondary" type="button" onClick={onOpenPlots}>Buka data lahan</button>
             )}
@@ -943,16 +954,16 @@ export function FinanceOperations({ view, registry, monitoring, onSave, onDelete
                     linkedRequest={requestsByKey.get(recommendationKey(editedLoan?.inspectionId, editedLoan?.recommendationId))}
                     pendingRequests={pendingRequests} />
                 ) : (
-                  <HarvestFields record={editedHarvest} registry={registry} monitoring={monitoring} selectedPlot={plotFilter} />
+                  role() === "finance" ? <InputField label="Harga kontrak (Rp/kg)" name="pricePerKg" inputMode="decimal" defaultValue={localNumber(editedHarvest?.pricePerKg)} required /> : <HarvestFields record={editedHarvest} registry={registry} monitoring={monitoring} selectedPlot={plotFilter} />
                 )}
                 {error && <p className="notice notice-error" role="alert">{error}</p>}
                 <div className="dialog-actions">
-                  {editor.mode === "form" && editor.record && (
+                  {admin() && editor.mode === "form" && editor.record && (
                     <button type="button" className="button danger-button" onClick={() => openEditor("delete", editor.record)} disabled={busy}>
                       <FinanceIcon name="trash" /> Hapus
                     </button>
                   )}
-                  {editor.mode === "form" && editedHarvest && (
+                  {money() && editor.mode === "form" && editedHarvest && (
                     <button type="button" className="button button-secondary" onClick={() => openPayments(editedHarvest)} disabled={busy}>Pembayaran</button>
                   )}
                   <button

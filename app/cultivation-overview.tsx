@@ -1,3 +1,4 @@
+import { money } from "./gas-api";
 import { useEffect, useRef, useState } from "react";
 import { harvestForecast, latestInspections, plotProgress } from "./farm-monitoring-data";
 import { calculateRefaction } from "./harvest-refaction";
@@ -258,7 +259,7 @@ export function CultivationOverview({ registry, monitoring, onOpenPlot, onNaviga
         </div>
       </section>
 
-      <CultivationReportControl />
+      {money() && <CultivationReportControl />}
 
       <section className="farm-overview-metrics" aria-label="Proyeksi panen dan hasil timbang">
         <OverviewMetric label="Potensi panen 7 hari" weight={week.weight} detail={forecastDescription(week)} icon="calendar" tone="green"

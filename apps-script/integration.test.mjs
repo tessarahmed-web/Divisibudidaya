@@ -64,3 +64,81 @@ test("Only the selected farmer can repay their debts across plots", () => {
   assert.throws(() => api.createPayment(db, { id: randomUUID(), harvestId: h.id, farmerId,
     cashAmount: 0, deductions: [{ loanId: foreign, amount: 1 }] }), { status: 409, message: /petani penerima/ });
 });
+
+function accessFixture() {
+  const data = {};
+  const sheet = name => {
+    const rows = data[name] ??= [];
+    const range = (r,c,h,w) => ({
+      setValues(values) {
+        values.forEach((row,i) => row.forEach((item,j) => (rows[r+i-1] ??= [])[c+j-1] = item));
+        return this;
+      },
+      getValues: () => rows.slice(r-1,r-1+h).map(row => row.slice(c-1,c-1+w)),
+      setNumberFormats() { return this; }, setFontWeight() { return this; }
+    });
+    return { getLastColumn: () => rows[0]?.length || 0, getMaxColumns: () => 50,
+      getLastRow: () => rows.length, getRange: range, setFrozenRows() {},
+      getDataRange: () => ({ getValues: () => rows.map(row => [...row]) }),
+      deleteRow: i => rows.splice(i-1,1) };
+  };
+  const context = {
+    SpreadsheetApp: { getActiveSpreadsheet: () => ({ getSheetByName: name => data[name] && sheet(name), insertSheet: sheet }) },
+    Utilities: { getUuid: randomUUID, formatDate: d => d.toISOString() }
+  };
+  runInNewContext(readFileSync(new URL("./Code.gs", import.meta.url), "utf8"), context);
+  const call = (role, method, path, body, id = "LAP01") => context.handleApi({ user: { role, id, nama: id }, method, path: "/api/" + path, body });
+  return { context, call };
+}
+
+test("Viewer, field and finance permissions are enforced at API level", () => {
+  const {call} = accessFixture();
+  assert.equal(call("viewer","GET","overview").data.plots,0);
+  for (const role of ["viewer","field","finance","unknown"]) {
+    for (const path of ["activity","accounts"]) assert.throws(() => call(role,"GET",path), { status:403 });
+    assert.throws(() => call(role,"DELETE","farmers/" + randomUUID()), { status:403 });
+  }
+  assert.throws(() => call("viewer","GET","registry"), { status:403 });
+  assert.throws(() => call("viewer","POST","farmers",{}), { status:403 });
+  assert.throws(() => call("finance","POST","plots",{}), { status:403 });
+  assert.throws(() => call("field","POST","loans",{}), { status:403 });
+  assert.throws(() => call("field","GET","harvest-payments"), { status:403 });
+  assert.throws(() => call("field","POST","harvests",{pricePerKg:1}), { status:403 });
+  assert.equal(call("field","GET","monitoring").data.loans.length,0);
+});
+
+test("Server records the actual creator, editor and deleting admin", () => {
+  const {context,call} = accessFixture();
+  const farmer = {name:"Uji", village:"Test", district:"Test", status:"aktif", created_by:"ADMIN01"};
+  const id = call("field","POST","farmers",farmer).data.id;
+  assert.throws(() => call("field","PATCH","farmers/"+id,farmer,"LAP02"),{status:403});
+  call("field","PATCH","farmers/"+id,farmer);
+  call("admin","PATCH","farmers/"+id,farmer,"ADMIN01");
+  const row = new context.Db().get("farmers",id);
+  assert.equal(row.created_by,"LAP01");
+  assert.equal(row.updated_by,"ADMIN01");
+  call("admin","DELETE","farmers/"+id,undefined,"ADMIN02");
+  const log = call("admin","GET","activity").data;
+  assert.equal(log.length,4);
+  assert.equal(log[0].pengguna,"ADMIN02");
+  assert.equal(log[0].aksi,"Hapus");
+});
+
+test("Account updates revoke sessions and never return PINs", () => {
+  const {context,call} = accessFixture();
+  context.hashPin = () => "h:test";
+  const body = {id:"LAP02",nama:"Test",role:"field",active:true,pin:"12345678"};
+  const result = call("admin","POST","accounts",body,"ADMIN01");
+  assert.equal("pin" in result.data[0],false);
+  const row = new context.Db().get("users",body.id);
+  const session = {id:row.id,role:row.role,revision:row.revision,exp:Date.now()+10000};
+  context.sign = () => "test";
+  context.Utilities.base64DecodeWebSafe = s => s;
+  context.Utilities.newBlob = () => ({getDataAsString:()=>JSON.stringify(session)});
+  assert.equal(context.verifyToken("body.test").role,"field");
+  call("admin","POST","accounts",{...body,edit:true},"ADMIN01");
+  assert.throws(() => context.verifyToken("body.test"),{status:401});
+  session.revision = new context.Db().get("users",body.id).revision;
+  call("admin","POST","accounts",{...body,edit:true,active:false},"ADMIN01");
+  assert.throws(() => context.verifyToken("body.test"),{status:401});
+});

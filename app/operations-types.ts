@@ -2,6 +2,7 @@ export type FarmerStatus = "aktif" | "nonaktif";
 export type PlotStatus = "organik" | "konversi" | "belum-diverifikasi";
 
 export type Farmer = {
+  createdBy?: string;
   id: string;
   code: string;
   name: string;
@@ -14,6 +15,7 @@ export type Farmer = {
 };
 
 export type Plot = {
+  createdBy?: string;
   id: string;
   code: string;
   farmerId: string;
@@ -44,6 +46,7 @@ export const STAGE_LABELS = {
 export type Stage = keyof typeof STAGE_LABELS;
 
 export type Season = {
+  createdBy?: string;
   id: string;
   plotId: string;
   startDate: string;
@@ -69,6 +72,7 @@ export type SaprodiRecommendation = {
 };
 
 export type Inspection = {
+  createdBy?: string;
   id: string;
   plotId: string;
   date: string;
@@ -76,12 +80,14 @@ export type Inspection = {
   finding?: InspectionFinding;
   seasonId?: string | null;
   damagePct?: number | null;
+  approved?: string[];
   recommendations?: SaprodiRecommendation[];
   notes: string;
   photoUrl: string;
 };
 
 export type Loan = {
+  createdBy?: string;
   id: string;
   plotId: string | null;
   farmerId: string;
@@ -99,6 +105,7 @@ export type Loan = {
 };
 
 export type Harvest = {
+  createdBy?: string;
   id: string;
   plotId: string;
   seasonId: string;

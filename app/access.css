@@ -1,0 +1,14 @@
+[hidden] { display:none !important }
+.access-view { max-width:1100px; padding:clamp(16px,4vw,48px); margin:auto }
+.access-view header,.access-admin header { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin:18px 0 }
+.access-grid,.access-admin form { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr)); gap:16px; margin:20px 0 }
+.access-grid article,.access-admin form,.access-table { background:white; border:1px solid #dce6de; border-radius:16px; padding:20px; color:#183e32 }
+.access-grid strong { display:block; margin-top:10px; font-size:2rem }
+.access-admin { min-width:0; max-width:100% }
+.access-admin form { align-items:end }
+.access-admin form h2 { grid-column:1/-1 }
+.access-admin input:not([type=checkbox]),.access-admin select { display:block; width:100%; padding:10px; margin-top:6px; border-radius:8px; border:1px solid #bdd1c6; font:inherit }
+.access-table { overflow:auto; max-height:520px; padding:0 }
+.access-table table { width:100%; border-collapse:collapse }
+.access-table th,.access-table td { padding:12px 16px; text-align:left; border-bottom:1px solid #e5eee9; white-space:nowrap }
+.access-table th { position:sticky; top:0; background:#edf5ef }

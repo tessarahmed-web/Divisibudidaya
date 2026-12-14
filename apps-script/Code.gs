@@ -20,7 +20,7 @@ var MAX_MONEY = 90071992547409.9;
 // Skema tabel. t = teks, n = angka (boleh kosong)
 // ---------------------------------------------------------------------------
 var TABLES = {
-  users: { sheet: "Pengguna", cols: { id: "t", nama: "t", pin: "t", aktif: "t" } },
+  users: { sheet: "Pengguna", cols: { id: "t", nama: "t", pin: "t", aktif: "t", role: "t", revision: "t" } },
   farmers: {
     sheet: "Petani",
     cols: { id: "t", code: "t", name: "t", village: "t", district: "t", phone: "t", address: "t", status: "t", notes: "t", created_at: "n" },
@@ -38,7 +38,7 @@ var TABLES = {
   },
   inspections: {
     sheet: "Pengamatan",
-    cols: { id: "t", plot_id: "t", date: "t", condition: "t", finding: "t", season_id: "t", damage_pct: "n", recommendations: "t", notes: "t", photo_id: "t", created_at: "n" },
+    cols: { id: "t", plot_id: "t", date: "t", condition: "t", finding: "t", season_id: "t", damage_pct: "n", recommendations: "t", approved: "t", notes: "t", photo_id: "t", created_at: "n" },
   },
   loans: {
     sheet: "Pinjaman Saprodi",
@@ -68,8 +68,117 @@ var TABLES = {
 // ---------------------------------------------------------------------------
 // Pintu masuk Web App
 // ---------------------------------------------------------------------------
+var ROLES = ["admin", "field", "finance", "viewer"];
+Object.keys(TABLES).forEach(function (key) {
+  Object.assign(TABLES[key].cols, {
+    created_wib: "t", updated_wib: "t", created_by: "t", created_by_name: "t", created_at: "n", updated_by: "t", updated_by_name: "t", updated_at: "n"
+  });
+});
+TABLES.audit = { sheet: "Log Aktivitas", cols: {
+  id: "t", waktu: "t", pengguna: "t", nama: "t", peran: "t", aksi: "t", modul: "t", data_id: "t", keterangan: "t"
+} };
+
+function identity(u) {
+  return { id: u.id, nama: u.nama || u.id, role: u.role };
+}
+
+function deny() { throw new ApiError(403, "Akses tidak diizinkan untuk akun ini."); }
+
+function accountApi(r, db) {
+  if (r.user.role !== "admin") deny();
+  if (r.path === "/api/activity" && r.method === "GET")
+    return { status: 200, data: db.all("audit").slice(-200).reverse() };
+  if (r.path !== "/api/accounts") deny();
+  if (r.method === "POST") {
+    var input = jsonBody(r);
+    var id = readText(input.id, "ID", 30, true).toUpperCase();
+    if (!/^[A-Z0-9_-]{3,30}$/.test(id)) throw new ApiError(400, "ID harus 3-30 karakter huruf, angka, - atau _.");
+    var old = db.all("users").find(function (u) { return u.id.toUpperCase() === id; });
+    if (!!old !== (input.edit === true)) throw new ApiError(409, "ID sudah dipakai atau akun tidak ditemukan.");
+    var changes = { nama: readText(input.nama, "Nama", 80, true), role: readChoice(input.role, "peran", ROLES),
+      aktif: input.active === true ? "ya" : "tidak", revision: Utilities.getUuid() };
+    if (changes.nama.startsWith("=")) throw new ApiError(400, "Nama tidak valid.");
+    if (old && old.id === r.user.id && (changes.role !== "admin" || changes.aktif !== "ya")) deny();
+    if (!old || input.pin || !old.role) {
+      if (typeof input.pin !== "string" || !/^[0-9]{8,16}$/.test(input.pin)) throw new ApiError(400, "Gunakan PIN 8-16 digit.");
+      changes.pin = hashPin(input.pin);
+    }
+    if (old) db.update("users", old.id, changes);
+    else db.insert("users", Object.assign({ id: id }, changes));
+  } else if (r.method !== "GET") deny();
+  return { status: 200, data: db.all("users").filter(function (u) { return ROLES.includes(u.role); })
+    .map(function (u) { return Object.assign(identity(u), { active: isActive(u) }); }) };
+}
+
+function overview(db) {
+  var plots = db.all("plots");
+  return { status: 200, data: {
+    farmers: db.all("farmers").length, plots: plots.length,
+    area: plots.reduce(function (n,p) { return n + Number(p.area || 0); }, 0),
+    seasons: db.all("seasons").filter(function (s) { return !["selesai","batal"].includes(s.stage); }).length,
+    inspections: db.all("inspections").length,
+    harvest: db.all("harvests").reduce(function (n,h) { return n + Number(h.actual_kg || 0); }, 0)
+  } };
+}
+
+function handleApi(r) {
+  var role = r.user.role, p = r.path, get = r.method === "GET";
+  if (get && (r.form || r.body)) deny();
+  if (!ROLES.includes(role)) deny();
+  var db = new Db(r.user);
+  if (get && p === "/api/overview") return overview(db);
+  if (role === "viewer") deny();
+  if (p === "/api/accounts" || p === "/api/activity") return accountApi(r, db);
+  if (p === "/api/approve") {
+    if (role !== "admin" || r.method !== "POST") deny();
+    var body = jsonBody(r);
+    var row = db.get("inspections", readId(body.inspectionId, "pengamatan"));
+    var recId = readId(body.recommendationId, "rekomendasi");
+    if (!row || !parseList(row.recommendations).some(function (x) { return x.id === recId; })) deny();
+    var ids = parseList(row.approved);
+    if (!ids.includes(recId)) db.update("inspections", row.id, { approved: JSON.stringify(ids.concat(recId)) });
+    return { status: 200, data: { ok: true } };
+  }
+  if (role !== "admin") {
+    if (r.method === "DELETE") deny();
+    if (role === "field") {
+      if (get && !["/api/registry","/api/monitoring"].includes(p)) deny();
+      if (!get) {
+        var match = /^\/api\/(farmers|plots|seasons|inspections|harvests)(?:\/([a-f0-9-]+))?$/.exec(p);
+        if (!match || r.method !== (match[2] ? "PATCH" : "POST")) deny();
+        if (match[2] && db.get(match[1], match[2])?.created_by !== r.user.id) deny();
+        if (match[1] === "plots" && r.form?.season) deny();
+        if (match[1] === "harvests" && match[2] && hasActivePayment(db, match[2])) deny();
+      }
+    }
+    if (role === "finance" && !get && !/^\/api\/(loans|harvest-payments)(\/|$)/.test(p)) {
+      var price = /^\/api\/harvests\/([a-f0-9-]+)$/.exec(p);
+      if (!price || r.method !== "PATCH") deny();
+      var payload = jsonBody(r);
+      if (Object.keys(payload).join() !== "pricePerKg" || !db.get("harvests", price[1])) deny();
+      if (hasActivePayment(db, price[1])) throw new ApiError(409, PAYMENT_ACTIVE);
+      return { status: 200, data: publicHarvest(db.update("harvests", price[1], {
+        price_per_kg: readNumber(payload.pricePerKg, "Harga kontrak", { positive: true })
+      }), db) };
+    }
+  }
+  var result = dispatchApi(r);
+  if (role === "field") {
+    function redact(h) {
+      h.pricePerKg = null;
+      delete h.laborCost; delete h.transportCost; delete h.otherCosts;
+    }
+    if (p === "/api/monitoring") {
+      result.data.loans = [];
+      result.data.settlements = [];
+      result.data.harvests.forEach(redact);
+    } else if (p.startsWith("/api/harvests")) redact(result.data);
+  }
+  return result;
+}
+
 function doGet() {
-  return json({ ok: true, app: "Sirtanio Budidaya", schemaVersion: 2 });
+  return json({ ok: true, app: "Sirtanio Budidaya", schemaVersion: 2, accessVersion: 1 });
 }
 
 function doPost(e) {
@@ -95,7 +204,7 @@ function route(req) {
   try {
     if (req.action === "login") return { status: 200, data: login(req.id, req.pin) };
     var user = verifyToken(req.token);
-    if (req.action === "me") return { status: 200, data: { id: user.id, nama: user.nama } };
+    if (req.action === "me") return { status: 200, data: user };
     if (req.action !== "api") throw new ApiError(404, "Alamat tidak ditemukan.");
 
     var method = String(req.method || "GET").toUpperCase();
@@ -106,6 +215,7 @@ function route(req) {
     var lock = LockService.getScriptLock();
     if (!lock.tryLock(25000)) throw new ApiError(503, "Server sedang sibuk. Coba lagi sebentar.");
     try {
+      request.user = verifyToken(req.token);
       return handleApi(request);
     } finally {
       SpreadsheetApp.flush();
@@ -118,7 +228,7 @@ function route(req) {
   }
 }
 
-function handleApi(r) {
+function dispatchApi(r) {
   var p = r.path;
   if (/^\/api\/harvest-payments(\/|$)/.test(p)) return handleHarvestPayments(r);
   if (/^\/api\/(monitoring|seasons|inspections|loans|harvests)(\/|$)/.test(p)) return handleMonitoring(r);
@@ -157,11 +267,11 @@ function login(id, pin) {
   pin = String(pin || "").trim();
   if (!id || !pin) throw new ApiError(400, "Isi ID dan PIN.");
   var lock = LockService.getScriptLock();
-  lock.tryLock(10000);
+  if (!lock.tryLock(10000)) throw new ApiError(503, "Server sibuk.");
   try {
     var db = new Db();
     var user = db.all("users").filter(function (u) { return String(u.id).trim().toLowerCase() === id; })[0];
-    if (!user || !isActive(user)) throw new ApiError(401, "ID atau PIN salah.");
+    if (!user || !isActive(user) || !ROLES.includes(user.role)) throw new ApiError(401, "ID atau PIN salah.");
     var stored = String(user.pin || "").trim();
     var hashed = hashPin(pin);
     if (stored.indexOf("h:") !== 0) {
@@ -171,8 +281,8 @@ function login(id, pin) {
       throw new ApiError(401, "ID atau PIN salah.");
     }
     var exp = Date.now() + SESSION_DAYS * 86400000;
-    var body = Utilities.base64EncodeWebSafe(JSON.stringify({ id: user.id, exp: exp })).replace(/=+$/, "");
-    return { token: body + "." + sign(body), user: { id: user.id, nama: user.nama || user.id } };
+    var body = Utilities.base64EncodeWebSafe(JSON.stringify({ id: user.id, revision: user.revision, role: user.role, exp: exp })).replace(/=+$/, "");
+    return { token: body + "." + sign(body), user: identity(user) };
   } finally {
     lock.releaseLock();
   }
@@ -189,16 +299,17 @@ function verifyToken(token) {
   } catch (err) {
     throw expired;
   }
-  if (!payload || payload.exp < Date.now()) throw expired;
+  if (!payload || !Number.isFinite(payload.exp) || payload.exp < Date.now()) throw expired;
   var user = new Db().all("users").filter(function (u) { return String(u.id) === String(payload.id); })[0];
-  if (!user || !isActive(user)) throw expired;
-  return { id: user.id, nama: user.nama || user.id };
+  if (!user || !isActive(user) || !ROLES.includes(user.role) || payload.role !== user.role || payload.revision !== user.revision) throw expired;
+  return identity(user);
 }
 
 // ---------------------------------------------------------------------------
 // Lapisan database di atas Sheets
 // ---------------------------------------------------------------------------
-function Db() {
+function Db(actor) {
+  this.actor = actor;
   this.ss = SpreadsheetApp.getActiveSpreadsheet();
   this.cache = {};
 }
@@ -286,7 +397,24 @@ Db.prototype.rowValues = function (table, record) {
   return { values: values, formats: formats };
 };
 
+Db.prototype.stamp = function (table, record, creating) {
+  if (!this.actor || table === "audit") return;
+  var u = this.actor, now = Date.now();
+  var stamp = Utilities.formatDate(new Date(now), TZ, "yyyy-MM-dd HH:mm:ss");
+  if (creating) Object.assign(record, { created_wib: stamp, created_by: u.id, created_by_name: u.nama, created_at: record.created_at || now });
+  Object.assign(record, { updated_wib: stamp, updated_by: u.id, updated_by_name: u.nama, updated_at: now });
+};
+
+Db.prototype.logChange = function (table, record, action, changes) {
+  if (!this.actor || table === "audit") return;
+  var u = this.actor;
+  this.insert("audit", { id: Utilities.getUuid(), waktu: Utilities.formatDate(new Date(), TZ, "yyyy-MM-dd HH:mm:ss"),
+    pengguna: u.id, nama: u.nama, peran: u.role, aksi: action, modul: TABLES[table].sheet, data_id: record.id,
+    keterangan: action === "Edit" ? Object.keys(changes).filter(function (k) { return !k.startsWith("updated_") && k !== "revision"; }).join(", ") : TABLES[table].sheet + " " + (record.code || record.id) });
+};
+
 Db.prototype.insert = function (table, record) {
+  this.stamp(table, record, true);
   var info = this.load(table);
   var spec = TABLES[table];
   var full = {};
@@ -298,6 +426,7 @@ Db.prototype.insert = function (table, record) {
   info.sheet.getRange(row, 1, 1, out.values.length).setNumberFormats([out.formats]).setValues([out.values]);
   full._row = row;
   info.rows.push(full);
+  this.logChange(table, full, "Tambah");
   return full;
 };
 
@@ -305,6 +434,7 @@ Db.prototype.update = function (table, id, changes) {
   var info = this.load(table);
   var existing = this.get(table, id);
   if (!existing) return null;
+  this.stamp(table, changes, false);
   // Baca baris asli supaya kolom tambahan buatan pengguna tidak tertimpa.
   var range = info.sheet.getRange(existing._row, 1, 1, info.headers.length);
   var raw = range.getValues()[0];
@@ -317,6 +447,7 @@ Db.prototype.update = function (table, id, changes) {
   var out = this.rowValues(table, next);
   range.setNumberFormats([out.formats]).setValues([out.values]);
   Object.keys(changes).forEach(function (k) { existing[k] = changes[k]; });
+  this.logChange(table, existing, changes.voided_at ? "Pembatalan" : "Edit", changes);
   return existing;
 };
 
@@ -325,6 +456,7 @@ Db.prototype.remove = function (table, id) {
   var existing = this.get(table, id);
   if (!existing) return null;
   info.sheet.deleteRow(existing._row);
+  this.logChange(table, existing, "Hapus");
   delete this.cache[table];
   return existing;
 };
@@ -481,12 +613,12 @@ function byDesc() {
 // Bentuk data yang dikirim ke tampilan
 // ---------------------------------------------------------------------------
 function publicFarmer(f) {
-  return { id: f.id, code: f.code, name: f.name, village: f.village, district: f.district, phone: f.phone, address: f.address, status: f.status, notes: f.notes };
+  return { createdBy: f.created_by, id: f.id, code: f.code, name: f.name, village: f.village, district: f.district, phone: f.phone, address: f.address, status: f.status, notes: f.notes };
 }
 
 function publicPlot(p) {
   return {
-    id: p.id, code: p.code, farmerId: p.farmer_id, ownerId: p.owner_id || null, name: p.name, village: p.village, district: p.district,
+    createdBy: p.created_by, id: p.id, code: p.code, farmerId: p.farmer_id, ownerId: p.owner_id || null, name: p.name, village: p.village, district: p.district,
     area: p.area, status: p.status, latitude: p.latitude, longitude: p.longitude, notes: p.notes,
   };
 }
@@ -504,7 +636,7 @@ function publicSeason(s, db) {
     if (s.productivity_kg_ha != null) estimate = db.get("plots", s.plot_id).area * s.productivity_kg_ha * (1 - (damage || 0) / 100);
   }
   return {
-    id: s.id, plotId: s.plot_id, notes: s.notes, startDate: s.start_date, stage: s.stage,
+    createdBy: s.created_by, id: s.id, plotId: s.plot_id, notes: s.notes, startDate: s.start_date, stage: s.stage,
     expectedHarvestDate: s.expected_harvest_date, expectedKg: estimate, damagePct: damage,
     variety: s.variety || null, varietyDays: s.variety_days, harvestAdjustmentDays: s.harvest_adjustment_days || 0,
     productivityKgHa: s.productivity_kg_ha,
@@ -513,8 +645,8 @@ function publicSeason(s, db) {
 
 function publicInspection(i) {
   return {
-    id: i.id, plotId: i.plot_id, notes: i.notes, date: i.date, condition: i.condition, finding: i.finding || "umum",
-    seasonId: i.season_id || null, damagePct: i.damage_pct, recommendations: parseList(i.recommendations),
+    createdBy: i.created_by, id: i.id, plotId: i.plot_id, notes: i.notes, date: i.date, condition: i.condition, finding: i.finding || "umum",
+    seasonId: i.season_id || null, damagePct: i.damage_pct, approved: parseList(i.approved), recommendations: parseList(i.recommendations),
     photoUrl: photoUrl(i.photo_id),
   };
 }
@@ -541,7 +673,7 @@ function publicHarvest(h, db) {
     if (season) h = Object.assign({}, h, { expected_kg: publicSeason(season, db).expectedKg ?? h.expected_kg });
   }
   return {
-    id: h.id, plotId: h.plot_id, notes: h.notes, date: h.date, seasonId: h.season_id || "", jam: h.jam, responsible: h.responsible,
+    createdBy: h.created_by, id: h.id, plotId: h.plot_id, notes: h.notes, date: h.date, seasonId: h.season_id || "", jam: h.jam, responsible: h.responsible,
     pic: h.pic, vehicle: h.vehicle, laborCost: h.labor_cost, transportCost: h.transport_cost, otherCosts: parseList(h.other_costs),
     expectedKg: h.expected_kg, actualKg: h.actual_kg, pricePerKg: h.price_per_kg, hampaPct: h.hampa_pct, waterPct: h.water_pct,
     sackCount: h.sack_count, cvlPct: h.cvl_pct, greenPct: h.green_pct, receiptNumber: h.receipt_number,
@@ -734,7 +866,7 @@ function savePlotIntake(db, plotId, input) {
 }
 
 function handleRegistry(r) {
-  var db = new Db();
+  var db = new Db(r.user);
   if (r.path === "/api/registry" && r.method === "GET") {
     var sort = byDesc("created_at", "id");
     return {
@@ -927,6 +1059,11 @@ function monitoringFields(db, table, input, old) {
     var previous = parseList(old?.recommendations);
     observation.recommendations = readRecommendations(input.recommendations ?? previous, previous);
     var next = parseList(observation.recommendations);
+    observation.approved = JSON.stringify(parseList(old?.approved).filter(function (id) {
+      return old.plot_id === plotId && next.some(function (n) {
+        return n.id === id && JSON.stringify(n) === JSON.stringify(previous.find(function (x) { return x.id === id; }));
+      });
+    }));
     db.all("loans").forEach(function (loan) {
       if (!old || loan.inspection_id !== old.id) return;
       var match = function (entry) { return entry.id === loan.recommendation_id; };
@@ -993,6 +1130,8 @@ function monitoringFields(db, table, input, old) {
         throw new ApiError(409, "Petani, lahan, atau barang tidak cocok dengan rekomendasi.");
       if (db.all("loans").some(function (loan) { return loan.id !== old?.id && loan.recommendation_id === rec.id; }))
         throw new ApiError(409, "Rekomendasi sudah diverifikasi.");
+      if (db.actor?.role === "finance" && !old?.recommendation_id && !parseList(inspection.approved).includes(rec.id))
+        throw new ApiError(409, "Rekomendasi belum disetujui Super Admin.");
       f.unit = rec.unit;
     } else {
       f.unit = (old?.item === f.item && old.unit && saprodiUnit(f.item) ? old.unit : saprodiUnit(f.item)) || readText(input.unit, "Satuan", 40, true);
@@ -1073,6 +1212,10 @@ function checkHarvest(db, old, f, newPhotoId) {
 function writeMonitoring(db, table, r, id) {
   var input = monitoringInput(r, table);
   var old = id ? db.get(table, id) : null;
+  if (table === "harvests" && r.user.role === "field") {
+    if (input.pricePerKg != null || ["laborCost","transportCost","otherCosts"].some(function (key) { return hasOwn(input,key); })) deny();
+    input.pricePerKg = old?.price_per_kg ?? null;
+  }
   var f = monitoringFields(db, table, input, old);
   if (id && !old) throw new ApiError(404, MON[table].label + " tidak ditemukan.");
   var creating = !id;
@@ -1138,7 +1281,7 @@ function deleteMonitoring(db, table, id) {
 }
 
 function handleMonitoring(r) {
-  var db = new Db();
+  var db = new Db(r.user);
   if (r.path === "/api/monitoring" && r.method === "GET") {
     var settled = settledByLoan(db);
     var data = { schemaVersion: 2 };
@@ -1291,7 +1434,7 @@ function voidPayment(db, id, reason) {
 }
 
 function handleHarvestPayments(r) {
-  var db = new Db();
+  var db = new Db(r.user);
   var q = r.query || {};
   var withPlot = function (p) {
     var h = db.get("harvests", p.harvest_id);
@@ -1337,10 +1480,9 @@ function handleHarvestPayments(r) {
 function setup() {
   var db = new Db();
   Object.keys(TABLES).forEach(function (t) { db.sheet(t); });
-  if (!db.all("users").length) db.insert("users", { id: "admin", nama: "Admin", pin: "1234", aktif: "ya" });
   secret();
   photoFolder("inspections");
   var sheet1 = db.ss.getSheetByName("Sheet1") || db.ss.getSheetByName("Lembar1");
   if (sheet1 && db.ss.getSheets().length > 1 && sheet1.getLastRow() === 0) db.ss.deleteSheet(sheet1);
-  console.log("Setup selesai. Login awal: ID admin, PIN 1234 — segera ganti di tab Pengguna.");
+  console.log("Setup selesai. Daftarkan administrator di tab Pengguna.");
 }
