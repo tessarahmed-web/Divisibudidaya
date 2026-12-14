@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type { Harvest, Registry } from "./operations-types";
 
-type LoanBalance = { id: string; farmerId: string; item: string; date: string; balance: number };
+type LoanBalance = { id: string; farmerId: string; plotId: string | null; item: string; date: string; balance: number };
 type Payment = {
   id: string;
   harvestId: string;
@@ -20,6 +20,7 @@ type PaymentDetail = {
   plotId: string;
   defaultFarmerId: string;
   payeeId: string | null;
+  loanFarmerId: string;
   payableAmount: number | null;
   cashPaid: number;
   debtDeducted: number;
@@ -134,7 +135,8 @@ export function HarvestPayments({ harvest, registry, onChanged, onBusyChange }: 
   const requestActive = useRef(false);
   const pending = useRef<{ key: string; id: string } | null>(null);
   const nextOffset = useRef(0);
-  const detailPath = "/api/harvest-payments?harvestId=" + encodeURIComponent(harvest.id);
+  const detailPath = "/api/harvest-payments?harvestId=" + encodeURIComponent(harvest.id)
+    + (choice ? "&farmerId=" + encodeURIComponent(choice) : "");
 
   useEffect(() => {
     const controller = new AbortController();
@@ -149,12 +151,12 @@ export function HarvestPayments({ harvest, registry, onChanged, onBusyChange }: 
     return () => controller.abort();
   }, [detailPath, loadCycle]);
 
-  const operatingCost = harvest.laborCost + harvest.transportCost
-    + harvest.otherCosts.reduce((sum, cost) => sum + cost.amount, 0);
   const names = new Map(registry.farmers.map((farmer) => [farmer.id, farmer.name]));
+  const plotNames = new Map(registry.plots.map((record) => [record.id, record.name]));
   const plot = registry.plots.find((record) => record.id === harvest.plotId);
   const farmerId = detail?.payeeId || choice || detail?.defaultFarmerId || plot?.ownerId || plot?.farmerId || "";
-  const availableLoans = (detail?.loans ?? []).filter((loan) => loan.farmerId === farmerId && loan.balance > 0);
+  const balancesReady = detail?.loanFarmerId === farmerId;
+  const availableLoans = balancesReady ? (detail?.loans ?? []).filter((loan) => loan.farmerId === farmerId && loan.balance > 0) : [];
   const selectedLoans = new Set(offsets.map((offset) => offset.loanId).filter(Boolean));
   const displayGross = inputMinor(gross);
   const displayDebt = offsets.reduce((sum, offset) => sum + (offset.loanId ? inputMinor(offset.amount) ?? 0 : 0), 0);
@@ -163,7 +165,7 @@ export function HarvestPayments({ harvest, registry, onChanged, onBusyChange }: 
   const exceedsRemaining = remaining !== null && displayGross !== null && displayGross > minor(remaining);
   const exceedsGross = displayGross !== null && displayDebt > displayGross;
   const canPay = remaining !== null && remaining > 0;
-  const busy = activeRequest !== null || loading;
+  const busy = activeRequest !== null || loading || !balancesReady;
 
   async function reconcile() {
     try {
@@ -202,7 +204,7 @@ export function HarvestPayments({ harvest, registry, onChanged, onBusyChange }: 
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!detail || requestActive.current || loading) return;
+    if (!detail || requestActive.current || loading || !balancesReady) return;
     setFormError("");
     setFeedback("");
     const grossMinor = inputMinor(gross);
@@ -257,7 +259,7 @@ export function HarvestPayments({ harvest, registry, onChanged, onBusyChange }: 
         if (!loan || minor(deduction.amount) > minor(loan.balance)) {
           setFormError(loan
             ? "Potongan untuk " + loan.item + " melebihi sisa utang (" + money(loan.balance) + ")."
-            : "Pilih pinjaman petani yang masih memiliki saldo pada petak ini.");
+            : "Pilih pinjaman yang masih memiliki saldo untuk petani penerima.");
           return;
         }
       }
@@ -304,6 +306,9 @@ export function HarvestPayments({ harvest, registry, onChanged, onBusyChange }: 
         result = refreshed;
       }
       setDetail(result);
+      if (result.loanFarmerId !== (result.payeeId || choice || result.defaultFarmerId)) {
+        setLoadCycle((cycle) => cycle + 1);
+      }
       setVoidId("");
       setReason("");
       setFeedback("Pembayaran dibatalkan dan tetap tercantum dalam riwayat.");
@@ -331,7 +336,6 @@ export function HarvestPayments({ harvest, registry, onChanged, onBusyChange }: 
 
   const stats = [
     { label: "Nilai hasil panen", amount: detail.payableAmount },
-    { label: "Biaya operasional", amount: operatingCost },
     { label: "Tunai ditransfer", amount: detail.cashPaid },
     { label: "Utang dipotong", amount: detail.debtDeducted },
     { label: "Sisa nilai panen", amount: remaining, balance: true },
@@ -401,7 +405,9 @@ export function HarvestPayments({ harvest, registry, onChanged, onBusyChange }: 
                               {offset.loanId && !available.some((loan) => loan.id === offset.loanId) && (
                                 <option value={offset.loanId}>Pinjaman sudah tidak tersedia</option>
                               )}
-                              {available.map((loan) => <option value={loan.id} key={loan.id}>{loan.item} · {dateLabel(loan.date)} · {money(loan.balance)}</option>)}
+                              {available.map((loan) => <option value={loan.id} key={loan.id}>
+                                {loan.item} · {loan.plotId ? plotNames.get(loan.plotId) ?? "Petak" : "Atas nama petani"} · {dateLabel(loan.date)} · {money(loan.balance)}
+                              </option>)}
                             </select>
                           </label>
                           <label className="field">
@@ -428,7 +434,7 @@ export function HarvestPayments({ harvest, registry, onChanged, onBusyChange }: 
                     <OffsetIcon name="plus" /> Tambah potongan utang
                   </button>
                 ) : (
-                  <p className="operation-section-help">Tidak ada saldo pinjaman saprodi untuk petani ini pada petak tersebut.</p>
+                  <p className="operation-section-help">{balancesReady ? "Petani penerima tidak memiliki saldo pinjaman saprodi." : "Memuat pinjaman petani penerima…"}</p>
                 )}
               </fieldset>
               <div className="operation-total" aria-live="polite">

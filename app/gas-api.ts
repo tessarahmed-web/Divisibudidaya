@@ -5,6 +5,7 @@ import { GAS_URL } from "./config";
 
 const TOKEN_KEY = "sirtanio-budidaya-token";
 const USER_KEY = "sirtanio-budidaya-user";
+let monitoringReady = false;
 
 export type SessionUser = { id: string; nama: string };
 
@@ -29,6 +30,7 @@ export function getSession(): { token: string; user: SessionUser } | null {
 }
 
 export function clearSession() {
+  monitoringReady = false;
   storage()?.removeItem(TOKEN_KEY);
   storage()?.removeItem(USER_KEY);
 }
@@ -109,6 +111,9 @@ async function apiFetch(input: RequestInfo | URL, init: RequestInit = {}): Promi
     path: url.pathname,
     query: Object.fromEntries(url.searchParams.entries()),
   };
+  if (payload.method !== "GET" && !monitoringReady) {
+    return jsonResponse(503, { error: "Penyimpanan belum tersedia. Tunggu monitoring selesai dimuat dan pastikan Apps Script sudah diperbarui." });
+  }
   if (init.body instanceof FormData) {
     try {
       payload.form = await readForm(init.body);
@@ -124,6 +129,10 @@ async function apiFetch(input: RequestInfo | URL, init: RequestInit = {}): Promi
   }
 
   const { status, data } = await callGas(payload);
+  if (url.pathname === "/api/monitoring" && status === 200) {
+    monitoringReady = (data as { schemaVersion?: number } | null)?.schemaVersion === 2;
+    if (!monitoringReady) return jsonResponse(503, { error: "Perbarui deployment Apps Script ke versi integrasi, lalu muat ulang halaman." });
+  }
   if (status === 401) {
     clearSession();
     window.dispatchEvent(new Event("sirtanio-session-expired"));

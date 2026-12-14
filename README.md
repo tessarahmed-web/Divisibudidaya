@@ -42,6 +42,15 @@ Di tab `Pengguna`, satu baris untuk satu orang:
 - Foto di Drive bisa dibuka oleh siapa pun yang punya link-nya, supaya bisa tampil di web.
 - Kalau `Code.gs` diubah: **Deploy > Kelola deployment > edit (ikon pensil) > Versi baru**. Jangan bikin deployment baru, karena URL-nya akan berubah.
 
+## Memperbarui sistem yang sudah berjalan
+
+1. Cadangkan spreadsheet dan kode Apps Script aktif. Bandingkan perubahan lokal di editor dengan `apps-script/Code.gs` sebelum memperbaruinya.
+2. Pasang kode integrasi di proyek Apps Script yang terikat ke spreadsheet lama. Pilih **Deploy > Kelola deployment > Edit > Versi baru > Deploy**. Pertahankan URL yang sama. Tidak perlu menjalankan setup ulang.
+3. Buka URL `/exec` dan periksa bahwa respons berisi `"schemaVersion":2`. Kolom tambahan dibuat otomatis pada tab Musim Tanam, Pengamatan, dan Pinjaman Saprodi saat diakses.
+4. Uji login dan pembacaan data di pratinjau sebelum merilis ke Vercel. Aplikasi baru menunggu monitoring versi 2 sebelum mengizinkan penyimpanan. Uji tulis menggunakan salinan data dan deployment terpisah.
+
+Jalankan `node --test apps-script/integration.test.mjs` untuk menguji logika Apps Script dengan data simulasi.
+
 ## Jalankan di laptop
 ```
 npm install

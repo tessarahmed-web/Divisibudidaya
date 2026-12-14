@@ -1,11 +1,15 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
+import { InspectionDamageChart } from "./inspection-damage-chart";
+import { InspectionSaprodiChecklist, InspectionSaprodiDetails } from "./inspection-saprodi";
+import type { RecommendationDraft } from "./inspection-saprodi";
 import { FINDING_LABELS, ObservationRecommendations } from "./observation-recommendations";
 import { STAGE_LABELS, isActiveSeason, jakartaToday, relativeDays } from "./operations-types";
 import type {
   DeleteMonitoring,
   Inspection,
   InspectionFinding,
+  Loan,
   Monitoring,
   Plot,
   Registry,
@@ -13,6 +17,10 @@ import type {
   Season,
 } from "./operations-types";
 import { plantingAge, seasonForObservation } from "./planting-age";
+import { PlotProductivityMap } from "./plot-productivity-map";
+import { SEED_VARIETIES } from "./saprodi";
+import { seasonYieldPotential } from "./season-yield";
+import "./field-operations.css";
 
 type FieldView = "kalender" | "kondisi" | "peta";
 type FieldKind = "seasons" | "inspections";
@@ -27,6 +35,9 @@ type FieldOperationsProps = {
   onDelete: DeleteMonitoring;
   onOpenPlots?: () => void;
   onEditPlot?: (id: string) => void;
+  plotScopeId?: string;
+  initialSeasonId?: string;
+  createSeasonOnOpen?: boolean;
 };
 
 const conditionLabels: Record<Inspection["condition"], string> = {
@@ -35,15 +46,10 @@ const conditionLabels: Record<Inspection["condition"], string> = {
   kritis: "Kritis",
 };
 
-const plotLabels: Record<Plot["status"], string> = {
-  organik: "Organik",
-  konversi: "Konversi",
-  "belum-diverifikasi": "Belum diverifikasi",
-};
-
 const dateFormatter = new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 const monthFormatter = new Intl.DateTimeFormat("id-ID", { month: "long", year: "numeric", timeZone: "UTC" });
 const numberFormatter = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 6 });
+const signedDayFormatter = new Intl.NumberFormat("id-ID", { signDisplay: "exceptZero" });
 const days = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"];
 
 function monthDate(month: string) {
@@ -62,6 +68,21 @@ function displayDate(value: string) {
   return value ? dateFormatter.format(asDate(value)) : "Belum ditentukan";
 }
 
+function seasonLabel(season: Season) {
+  return [displayDate(season.startDate), season.variety, STAGE_LABELS[season.stage]].filter(Boolean).join(" · ");
+}
+
+function forecastDate(startDate: string, varietyDays: string, adjustmentDays: string) {
+  const age = Number(varietyDays);
+  const shift = Number(adjustmentDays);
+  const duration = age + shift;
+  if (!Number.isInteger(age) || age < 1 || age > 1000 || !Number.isInteger(shift) || Math.abs(shift) > 999 || duration < 1 || duration > 1000) return "";
+  const forecast = asDate(startDate);
+  if (!Number.isFinite(forecast.getTime())) return "";
+  forecast.setUTCDate(forecast.getUTCDate() + duration);
+  return forecast.getUTCFullYear() <= 9999 ? isoDate(forecast) : "";
+}
+
 function stageTone(stage: Season["stage"]) {
   if (stage === "batal") return "status-muted";
   if (stage === "siap-panen" || stage === "persiapan" || stage === "semai") return "status-pending";
@@ -74,16 +95,14 @@ function conditionTone(condition: Inspection["condition"]) {
   return "status-muted ops-status-critical";
 }
 
-function FieldIcon({ name }: { name: "calendar" | "camera" | "pin" | "search" | "plus" | "close" | "map" | "chevron" }) {
+function FieldIcon({ name }: { name: "calendar" | "camera" | "search" | "plus" | "close" | "chevron" }) {
   const paths = {
     calendar: "M8 2v4m8-4v4M3 10h18M5 4h14a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z",
     camera: "M4 6h4l2-2h4l2 2h4a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Zm8 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z",
-    pin: "M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0Zm-8 2.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z",
     search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14Zm5-2 4 4",
     plus: "M12 5v14m-7-7h14",
     close: "m6 6 12 12M18 6 6 18",
     chevron: "m7 10 5 5 5-5",
-    map: "M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3V6Zm6-3v15m6-12v15",
   };
 
   return (
@@ -97,18 +116,16 @@ function StateBadge({ tone, children }: { tone: string; children: ReactNode }) {
   return <span className={"status-badge " + tone}>{children}</span>;
 }
 
-function FieldEmpty({ icon, title, help, children }: {
-  icon: "calendar" | "camera" | "pin";
+function FieldEmpty({ icon, title, help }: {
+  icon: "calendar" | "camera";
   title: string;
   help: string;
-  children?: ReactNode;
 }) {
   return (
     <div className="empty-state">
       <div className="empty-icon"><FieldIcon name={icon} /></div>
       <h3>{title}</h3>
       <p>{help}</p>
-      {children}
     </div>
   );
 }
@@ -165,7 +182,7 @@ function CropCalendar({
   }
 
   function eventName(event: CalendarEvent) {
-    return `${event.type === "tanam" ? "Tanam" : "Panen"} · ${plots.get(event.season.plotId)?.name ?? "Petak"}`;
+    return [event.type === "tanam" ? "Tanam" : "Panen", plots.get(event.season.plotId)?.name ?? "Petak", event.season.variety].filter(Boolean).join(" · ");
   }
 
   return (
@@ -236,11 +253,12 @@ function CropCalendar({
         {seasons.length ? (
           <div className="table-wrap">
             <table className="data-table">
-              <thead><tr><th scope="col">Petak</th><th scope="col">Tanggal tanam</th><th scope="col">Perkiraan panen</th><th scope="col">Fase</th><th scope="col">Umur tanaman</th></tr></thead>
+              <thead><tr><th scope="col">Petak</th><th scope="col">Varietas benih</th><th scope="col">Tanggal tanam</th><th scope="col">Perkiraan panen</th><th scope="col">Fase</th><th scope="col">Umur tanaman</th></tr></thead>
               <tbody>
                 {[...seasons].sort((first, second) => second.startDate.localeCompare(first.startDate)).map((season) => (
                   <tr key={season.id}>
                     <td><button className="record-link" type="button" onClick={() => onEntry(season)}>{plots.get(season.plotId)?.name ?? "Petak"}</button></td>
+                    <td>{season.variety || "—"}</td>
                     <td>{displayDate(season.startDate)}</td>
                     <td>{displayDate(season.expectedHarvestDate)}</td>
                     <td><StateBadge tone={stageTone(season.stage)}>{STAGE_LABELS[season.stage]}</StateBadge></td>
@@ -256,14 +274,53 @@ function CropCalendar({
   );
 }
 
-function InspectionHistory({ inspections, plots, onEntry }: {
+function PlotSeasonList({ seasons, today, onEntry }: {
+  seasons: Season[];
+  today: string;
+  onEntry: (season: Season, mode: "detail" | "edit") => void;
+}) {
+  const headingId = useId();
+
+  return (
+    <section className="data-panel" aria-labelledby={headingId}>
+      <div className="panel-heading">
+        <div><h2 id={headingId}>Riwayat musim tanam</h2><p>{seasons.length} musim tanam</p></div>
+      </div>
+      {seasons.length ? (
+        <ul className="ops-scoped-season-list">
+          {[...seasons].sort((first, second) => second.startDate.localeCompare(first.startDate)).map((season) => (
+            <li key={season.id}>
+              <div className="ops-scoped-season-header">
+                <h3>{season.variety || "Varietas belum dicatat"}</h3>
+                <StateBadge tone={stageTone(season.stage)}>{STAGE_LABELS[season.stage]}</StateBadge>
+              </div>
+              <dl className="ops-scoped-season-info">
+                <div><dt>Tanggal tanam</dt><dd><time dateTime={season.startDate}>{displayDate(season.startDate)}</time></dd></div>
+                <div><dt>Perkiraan panen</dt><dd>{season.expectedHarvestDate ? <time dateTime={season.expectedHarvestDate}>{displayDate(season.expectedHarvestDate)}</time> : "Belum ditentukan"}</dd></div>
+                <div><dt>Umur tanaman</dt><dd>{plantingAge(season, today)}</dd></div>
+              </dl>
+              <div className="ops-field-actions">
+                <button className="button button-secondary" type="button" aria-label={`Detail musim ${seasonLabel(season)}`} onClick={() => onEntry(season, "detail")}>Detail</button>
+                <button className="button button-secondary" type="button" aria-label={`Edit musim ${seasonLabel(season)}`} onClick={() => onEntry(season, "edit")}>Edit</button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : <FieldEmpty icon="calendar" title="Belum ada musim tanam" help="Tambahkan musim tanam untuk petak ini." />}
+    </section>
+  );
+}
+
+function InspectionHistory({ inspections, plots, seasons, onEntry }: {
   inspections: Inspection[];
   plots: Map<string, Plot>;
+  seasons: Season[];
   onEntry: (inspection: Inspection) => void;
 }) {
   const [query, setQuery] = useState("");
   const [condition, setCondition] = useState("");
   const [limit, setLimit] = useState(12);
+  const seasonsById = new Map(seasons.map((season) => [season.id, season]));
   const match = query.trim().toLocaleLowerCase("id-ID");
   const visible = inspections.filter((item) => {
     const plot = plots.get(item.plotId);
@@ -296,13 +353,15 @@ function InspectionHistory({ inspections, plots, onEntry }: {
         <>
           <div className="table-wrap">
             <table className="data-table">
-              <thead><tr><th scope="col">Petak</th><th scope="col">Tanggal</th><th scope="col">Kondisi</th><th scope="col">Catatan</th><th scope="col">Foto</th></tr></thead>
+              <thead><tr><th scope="col">Petak</th><th scope="col">Tanggal</th><th scope="col">Kondisi</th><th scope="col">Kerusakan</th><th scope="col">Musim tanam</th><th scope="col">Catatan</th><th scope="col">Foto</th></tr></thead>
               <tbody>
                 {visible.slice(0, limit).map((inspection) => (
                   <tr key={inspection.id}>
                     <td><button className="record-link" type="button" onClick={() => onEntry(inspection)}>{plots.get(inspection.plotId)?.name ?? "Petak"}</button></td>
                     <td>{displayDate(inspection.date)}</td>
                     <td><StateBadge tone={conditionTone(inspection.condition)}>{conditionLabels[inspection.condition]}</StateBadge></td>
+                    <td>{inspection.damagePct == null ? "—" : `${numberFormatter.format(inspection.damagePct)}%`}</td>
+                    <td>{inspection.seasonId ? displayDate(seasonsById.get(inspection.seasonId)?.startDate ?? "") : "—"}</td>
                     <td>{inspection.notes.length > 110 ? inspection.notes.slice(0, 107) + "…" : inspection.notes || "—"}</td>
                     <td>{inspection.photoUrl ? (
                       <button className="ops-thumbnail" type="button" aria-label={"Lihat foto " + (plots.get(inspection.plotId)?.name ?? "petak")} onClick={() => onEntry(inspection)}>
@@ -330,106 +389,42 @@ function InspectionHistory({ inspections, plots, onEntry }: {
   );
 }
 
-function hasPin(plot: Plot) {
-  return plot.latitude !== null && plot.longitude !== null;
-}
-
-function PlotMap({ registry, onOpenPlots, onEditPlot }: {
-  registry: Registry;
-  onOpenPlots?: () => void;
-  onEditPlot?: (id: string) => void;
+function InspectionDamagePanel({ monitoring, plots }: {
+  monitoring: Monitoring;
+  plots: Plot[];
 }) {
-  const [query, setQuery] = useState("");
-  const [pinnedOnly, setPinnedOnly] = useState(false);
-  const [selectedId, setSelectedId] = useState("");
-  const [embedId, setEmbedId] = useState("");
-  const match = query.trim().toLocaleLowerCase("id-ID");
-  const names = new Map(registry.farmers.map((farmer) => [farmer.id, farmer.name]));
-  const visible = registry.plots.filter((plot) => {
-    const text = [plot.name, plot.code, plot.village, plot.district, names.get(plot.farmerId)].join(" ").toLocaleLowerCase("id-ID");
-    return (!pinnedOnly || hasPin(plot)) && text.includes(match);
-  });
-  const selected = visible.find((plot) => plot.id === selectedId) ?? visible.find(hasPin) ?? visible[0];
-  const coordinates = selected && hasPin(selected) ? `${selected.latitude},${selected.longitude}` : "";
-  const encodedCoordinates = encodeURIComponent(coordinates);
-  const showEmbed = !!coordinates && selected?.id === embedId;
+  const { inspections, seasons, harvests } = monitoring;
+  const latest = inspections.reduce<Inspection | undefined>((current, inspection) => (
+    inspection.damagePct != null && (!current || inspection.date > current.date) ? inspection : current
+  ), undefined);
+  const [selectedPlotId, setSelectedPlotId] = useState<string>();
+  const [selectedSeasonId, setSelectedSeasonId] = useState<string>();
+  const plotId = (plots.some((plot) => plot.id === selectedPlotId) ? selectedPlotId : undefined) ?? latest?.plotId ?? plots[0]?.id ?? "";
+  const seasonId = selectedSeasonId ?? (latest?.plotId === plotId ? latest?.seasonId : undefined) ?? "";
+  const plotSeasons = seasons.filter((season) => season.plotId === plotId).sort((first, second) => second.startDate.localeCompare(first.startDate));
+  const season = plotSeasons.find((item) => item.id === seasonId);
+  const scopedInspections = inspections.filter((inspection) => inspection.plotId === plotId && (!season || inspection.seasonId === season.id));
+  const harvestDate = season ? harvests.reduce((latestDate, harvest) => (
+    harvest.seasonId === season.id && harvest.actualKg !== null && harvest.date > latestDate ? harvest.date : latestDate
+  ), "") : "";
 
   return (
-    <div className="ops-map-layout">
-      <section className="data-panel ops-map-panel" aria-labelledby="field-pins-heading">
-        <div className="panel-heading">
-          <div><h2 id="field-pins-heading">Lokasi petak</h2><p>{registry.plots.filter(hasPin).length} dari {registry.plots.length} petak punya koordinat</p></div>
-        </div>
-        <div className="filters">
-          <label className="search-input">
-            <FieldIcon name="search" />
-            <input aria-label="Cari petak" placeholder="Cari petak atau wilayah" type="search" value={query} onChange={(event) => setQuery(event.target.value)} />
-          </label>
-          <label className="field ops-pin-filter">
-            <input type="checkbox" checked={pinnedOnly} onChange={(event) => setPinnedOnly(event.target.checked)} />
-            Hanya petak dengan koordinat
-          </label>
-        </div>
-        {visible.length ? (
-          <div className="ops-pin-list">
-            {visible.map((plot) => (
-              <button className={"ops-pin" + (selected?.id === plot.id ? " is-selected" : "")} type="button" key={plot.id} aria-pressed={selected?.id === plot.id} onClick={() => { setSelectedId(plot.id); setEmbedId(""); }}>
-                <span className="stat-icon tone-green"><FieldIcon name="pin" /></span>
-                <span><strong>{plot.name}</strong><small>{plot.village}, {plot.district}</small></span>
-                <StateBadge tone={hasPin(plot) ? "status-ok" : "status-muted"}>{hasPin(plot) ? "Ada pin" : "Belum ada pin"}</StateBadge>
-              </button>
-            ))}
-          </div>
-        ) : (
-          <FieldEmpty
-            icon="pin"
-            title={registry.plots.length ? "Petak tidak ditemukan" : "Belum ada lokasi"}
-            help={registry.plots.length ? "Coba ubah kata kunci atau filter." : "Simpan koordinat saat menambah atau mengedit petak."}
-          >
-            {!registry.plots.length && onOpenPlots && <button className="button button-secondary" type="button" onClick={onOpenPlots}>Buka data lahan</button>}
-          </FieldEmpty>
-        )}
-      </section>
-      <section className="data-panel" aria-label="Detail lokasi petak">
-        <div className="panel-heading">
-          <div>
-            <h2>{selected?.name ?? "Pratinjau peta"}</h2>
-            <p>{selected ? `${selected.code} · ${selected.village}, ${selected.district}` : "Pilih petak untuk melihat lokasi."}</p>
-          </div>
-          {selected && <StateBadge tone={selected.status === "organik" ? "status-ok" : selected.status === "konversi" ? "status-pending" : "status-muted"}>{plotLabels[selected.status]}</StateBadge>}
-        </div>
-        {showEmbed ? (
-          <iframe
-            className="ops-map-frame"
-            loading="lazy"
-            referrerPolicy="no-referrer"
-            title={`Peta lokasi ${selected?.name ?? "petak"}`}
-            src={`https://maps.google.com/maps?q=${encodedCoordinates}&z=17&output=embed`}
-          />
-        ) : (
-          <FieldEmpty
-            icon="pin"
-            title={coordinates ? "Pin siap dibuka" : selected ? "Koordinat belum dicatat" : "Pilih lokasi petak"}
-            help={coordinates ? "Lihat pin atau gunakan Google Maps untuk menuju petak." : selected ? "Tambahkan titik GPS di data lahan untuk menampilkan petak ini." : "Lokasi petak akan tampil di sini setelah kamu memilihnya."}
-          >
-            {coordinates && selected && (
-              <button className="button button-secondary" type="button" onClick={() => setEmbedId(selected.id)}><FieldIcon name="map" /> Tampilkan peta</button>
-            )}
-          </FieldEmpty>
-        )}
-        {selected && (
-          <div className="ops-map-actions">
-            <div><strong>{names.get(selected.farmerId) ?? "Pengelola belum tersedia"}</strong><p>{coordinates ? [selected.latitude, selected.longitude].map((value) => numberFormatter.format(value ?? 0)).join(" · ") : "Koordinat belum tersedia"}</p></div>
-            {coordinates ? (
-              <div className="ops-map-links">
-                <a className="button button-secondary" href={`https://www.google.com/maps/search/?api=1&query=${encodedCoordinates}`} target="_blank" rel="noopener noreferrer">Buka pin</a>
-                <a className="button button-primary" href={`https://www.google.com/maps/dir/?api=1&destination=${encodedCoordinates}`} target="_blank" rel="noopener noreferrer">Petunjuk arah</a>
-              </div>
-            ) : onEditPlot && <button className="button button-primary" type="button" onClick={() => onEditPlot(selected.id)}>Isi koordinat</button>}
-          </div>
-        )}
-      </section>
-    </div>
+    <section className="data-panel" aria-label="Grafik perkembangan kerusakan">
+      <div className="form-grid ops-damage-filters">
+        <label className="field">Petak
+          <select value={plotId} onChange={(event) => { setSelectedPlotId(event.target.value); setSelectedSeasonId(""); }}>
+            {plots.map((plot) => <option value={plot.id} key={plot.id}>{plot.name} · {plot.code}</option>)}
+          </select>
+        </label>
+        <label className="field">Musim tanam
+          <select value={season?.id ?? ""} onChange={(event) => setSelectedSeasonId(event.target.value)}>
+            <option value="">Semua musim</option>
+            {plotSeasons.map((item) => <option value={item.id} key={item.id}>{seasonLabel(item)}</option>)}
+          </select>
+        </label>
+      </div>
+      <InspectionDamageChart inspections={scopedInspections} season={season} harvestDate={harvestDate} />
+    </section>
   );
 }
 
@@ -437,11 +432,13 @@ const allowedPhotos = ["image/jpeg", "image/png", "image/webp"];
 const maxPhotoSize = 5 * 1024 * 1024;
 
 function EntryForm({
-  editor, plots, seasons, today, busy, error, onClose, onSubmit,
+  editor, plots, seasons, loans, lockedPlotId, today, busy, error, onClose, onSubmit,
 }: {
   editor: Editor;
   plots: Plot[];
   seasons: Season[];
+  loans: Loan[];
+  lockedPlotId?: string;
   today: string;
   busy: boolean;
   error: string;
@@ -450,17 +447,36 @@ function EntryForm({
 }) {
   const season = editor.entry && "stage" in editor.entry ? editor.entry : undefined;
   const inspection = editor.entry && "condition" in editor.entry ? editor.entry : undefined;
-  const [plotId, setPlotId] = useState(editor.entry?.plotId ?? "");
+  const [plotId, setPlotId] = useState(editor.entry?.plotId ?? lockedPlotId ?? "");
   const [startDate, setStartDate] = useState(season?.startDate ?? today);
+  const [varietyDays, setVarietyDays] = useState(season?.varietyDays == null ? "" : String(season.varietyDays));
+  const [adjustmentDays, setAdjustmentDays] = useState(String(season?.harvestAdjustmentDays ?? 0));
+  const [productivity, setProductivity] = useState(season?.productivityKgHa == null ? "" : String(season.productivityKgHa));
   const [date, setDate] = useState(inspection?.date ?? today);
   const [condition, setCondition] = useState<Inspection["condition"]>(inspection?.condition ?? "baik");
   const [finding, setFinding] = useState<InspectionFinding>(inspection?.finding ?? "umum");
+  const [seasonChoice, setSeasonChoice] = useState<string | undefined>(inspection ? inspection.seasonId ?? "" : undefined);
+  const [recommendations, setRecommendations] = useState<RecommendationDraft[]>(() => (
+    (inspection?.recommendations ?? []).map((item) => ({ ...item, quantity: String(item.quantity) }))
+  ));
   const [file, setFile] = useState<File>();
   const [preview, setPreview] = useState("");
   const [removePhoto, setRemovePhoto] = useState(false);
   const [fileError, setFileError] = useState("");
+  const [inputError, setInputError] = useState("");
   const isSeason = editor.kind === "seasons";
-  const showRecommendations = !!plotId && !!date;
+  const isPlotLocked = !!lockedPlotId || recommendations.some((item) => loans.some((loan) => loan.recommendationId === item.id));
+  const forecast = forecastDate(startDate, varietyDays, adjustmentDays);
+  const selectedPlot = plots.find((plot) => plot.id === plotId);
+  const productivityKgHa = productivity ? Number(productivity) : null;
+  const damagePct = season?.damagePct ?? null;
+  const canEstimate = !!selectedPlot && productivityKgHa !== null && productivityKgHa >= 0 && productivityKgHa <= 1000000;
+  const expectedKg = canEstimate ? seasonYieldPotential(selectedPlot.area, productivityKgHa, damagePct) : productivityKgHa === null ? season?.expectedKg : null;
+  const plotSeasons = seasons.filter((item) => item.plotId === plotId && (item.stage !== "batal" || item.id === seasonChoice))
+    .sort((first, second) => second.startDate.localeCompare(first.startDate));
+  const linkedSeason = seasonChoice === undefined
+    ? seasonForObservation(plotSeasons.filter((item) => item.startDate <= date), plotId, date)
+    : plotSeasons.find((item) => item.id === seasonChoice);
   const photo = preview || (removePhoto ? "" : inspection?.photoUrl ?? "");
 
   useEffect(() => {
@@ -498,10 +514,30 @@ function EntryForm({
     event.preventDefault();
     if (busy || fileError) return;
     const values = new FormData(event.currentTarget);
+    values.set("plotId", plotId);
     if (isSeason) {
-      const expectedKg = String(values.get("expectedKg") ?? "").trim();
-      await onSubmit({ ...Object.fromEntries(values), expectedKg: expectedKg === "" ? null : Number(expectedKg) });
+      if (varietyDays && !forecast) {
+        setInputError("Umur varietas setelah penyesuaian harus antara 1 hingga 1.000 hari dan menghasilkan tanggal panen yang valid.");
+        return;
+      }
+      await onSubmit({
+        ...Object.fromEntries(values),
+        variety: values.get("variety") || null,
+        varietyDays: varietyDays ? Number(varietyDays) : null,
+        harvestAdjustmentDays: varietyDays ? Number(adjustmentDays) : 0,
+        expectedHarvestDate: varietyDays ? forecast : values.get("expectedHarvestDate") ?? "",
+        productivityKgHa,
+      });
     } else {
+      const prepared = recommendations.map(({ quantity, unit, detail, ...item }) => ({
+        ...item, quantity: Number(quantity), unit: unit.trim(), ...(detail?.trim() && { detail: detail.trim() }),
+      }));
+      if (prepared.some((item) => !Number.isFinite(item.quantity) || item.quantity <= 0 || !item.unit || (item.item === "Lainnya" && !item.detail))) {
+        setInputError("Isi jumlah lebih dari 0, satuan, dan nama saprodi Lainnya jika dipilih.");
+        return;
+      }
+      values.set("seasonId", linkedSeason?.id ?? "");
+      values.set("recommendations", JSON.stringify(prepared));
       if (file) values.set("photo", file);
       if (removePhoto) values.set("removePhoto", "true");
       await onSubmit(values);
@@ -509,26 +545,55 @@ function EntryForm({
   }
 
   return (
-    <form onSubmit={submit} className="ops-modal-form">
+    <form onSubmit={submit} onChange={() => setInputError("")} className="ops-modal-form">
       <div className="form-grid">
         <label className="field field-wide">
           Petak
-          <select required autoFocus name="plotId" value={plotId} onChange={(event) => setPlotId(event.target.value)}>
+          <select required autoFocus={!isPlotLocked} disabled={isPlotLocked} name="plotId" value={plotId} onChange={(event) => {
+            setPlotId(event.target.value);
+            setSeasonChoice(undefined);
+          }}>
             <option value="">Pilih petak</option>
             {plots.map((plot) => <option key={plot.id} value={plot.id}>{plot.name} · {plot.code}</option>)}
           </select>
+          {isPlotLocked && !lockedPlotId && <small>Petak terhubung ke transaksi saprodi terverifikasi.</small>}
         </label>
         {isSeason ? (
           <>
             <label className="field">Tanggal tanam
               <input type="date" required name="startDate" value={startDate} onChange={(event) => setStartDate(event.target.value)} />
             </label>
-            <label className="field">Perkiraan panen (opsional)
-              <input type="date" name="expectedHarvestDate" min={startDate || undefined} defaultValue={season?.expectedHarvestDate ?? ""} />
+            <label className="field">Varietas benih
+              <select name="variety" defaultValue={season?.variety ?? ""} required={!season || !!season.variety}>
+                <option value="">{!season || season.variety ? "Pilih varietas" : "Belum dicatat"}</option>
+                {SEED_VARIETIES.map((variety) => <option value={variety} key={variety}>{variety}</option>)}
+              </select>
             </label>
-            <label className="field">Potensi hasil musim ini (kg)
-              <input type="number" name="expectedKg" min="0" step="any" inputMode="decimal" defaultValue={season?.expectedKg ?? ""} />
+            <label className="field">Umur varietas (hari)
+              <input type="number" name="varietyDays" min="1" max="1000" step="1" inputMode="numeric" value={varietyDays} required={!season || season.varietyDays != null} onChange={(event) => setVarietyDays(event.target.value)} />
             </label>
+            <label className="field">Penyesuaian panen (hari)
+              <input type="number" name="harvestAdjustmentDays" min="-999" max="999" step="1" value={adjustmentDays} disabled={!varietyDays} onChange={(event) => setAdjustmentDays(event.target.value)} />
+              <small>Gunakan angka negatif untuk maju dan positif untuk mundur.</small>
+            </label>
+            {season && !varietyDays ? (
+              <label className="field">Perkiraan panen (opsional)
+                <input type="date" name="expectedHarvestDate" min={startDate || undefined} defaultValue={season.expectedHarvestDate} />
+              </label>
+            ) : (
+              <div className="detail-item">
+                <span>Perkiraan panen</span>
+                <output aria-live="polite">{forecast ? displayDate(forecast) : "Belum ditentukan"}</output>
+              </div>
+            )}
+            <label className="field">Produktivitas rencana (kg/ha)
+              <input type="number" name="productivityKgHa" min="0" max="1000000" step="any" inputMode="decimal" value={productivity} required={!season || season.productivityKgHa != null} onChange={(event) => setProductivity(event.target.value)} />
+            </label>
+            <div className="detail-item">
+              <span>Potensi hasil musim ini</span>
+              <output aria-live="polite">{expectedKg == null ? "Belum ditentukan" : `${numberFormatter.format(expectedKg)} kg`}</output>
+              {productivityKgHa !== null && <small>{damagePct === null ? "Kerusakan diasumsikan 0% sampai ada pengamatan." : `Kerusakan terakhir ${numberFormatter.format(damagePct)}%.`}</small>}
+            </div>
             <label className="field field-wide">Fase tanaman
               <select name="stage" defaultValue={season?.stage ?? "persiapan"}>
                 {Object.entries(STAGE_LABELS).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
@@ -538,7 +603,18 @@ function EntryForm({
         ) : (
           <>
             <label className="field">Tanggal pengamatan
-              <input type="date" required name="date" value={date} onChange={(event) => setDate(event.target.value)} />
+              <input type="date" required name="date" min={seasonChoice === undefined ? undefined : linkedSeason?.startDate} value={date} onChange={(event) => setDate(event.target.value)} />
+            </label>
+            <label className="field">Musim tanam
+              <select name="seasonId" value={linkedSeason?.id ?? ""} onChange={(event) => setSeasonChoice(event.target.value)}>
+                <option value="">Tanpa musim tanam</option>
+                {plotSeasons.map((item) => (
+                  <option value={item.id} key={item.id} disabled={item.startDate > date && item.id !== linkedSeason?.id}>{seasonLabel(item)}</option>
+                ))}
+              </select>
+            </label>
+            <label className="field">Kerusakan tanaman (%)
+              <input type="number" min="0" max="100" step="any" inputMode="decimal" name="damagePct" defaultValue={inspection?.damagePct ?? ""} required={!inspection || inspection.damagePct != null} />
             </label>
             <label className="field">Kondisi
               <select name="condition" value={condition} onChange={(event) => setCondition(event.target.value as Inspection["condition"])}>
@@ -550,16 +626,15 @@ function EntryForm({
                 {Object.entries(FINDING_LABELS).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
               </select>
             </label>
-            <div className={showRecommendations ? "field-wide" : "sr-only"} aria-live="polite">
-              {showRecommendations && (
-                <ObservationRecommendations
-                  date={date}
-                  season={seasonForObservation(seasons, plotId, date)}
-                  condition={condition}
-                  finding={finding}
-                />
-              )}
-            </div>
+            {plotId && date && (
+              <ObservationRecommendations
+                date={date}
+                season={linkedSeason ?? seasonForObservation(seasons, plotId, date)}
+                condition={condition}
+                finding={finding}
+              />
+            )}
+            <InspectionSaprodiChecklist drafts={recommendations} onChange={setRecommendations} loans={loans} />
           </>
         )}
         <label className="field field-wide">Catatan (opsional)
@@ -586,7 +661,7 @@ function EntryForm({
           </div>
         )}
       </div>
-      {error && <p className="notice notice-error" role="alert">{error}</p>}
+      {(inputError || error) && <p className="notice notice-error" role="alert">{inputError || error}</p>}
       <div className="dialog-actions">
         <button className="button button-secondary" type="button" onClick={onClose} disabled={busy}>Batal</button>
         <button className="button button-primary" type="submit" disabled={busy || !!fileError}>{busy ? "Menyimpan…" : "Simpan data"}</button>
@@ -595,13 +670,16 @@ function EntryForm({
   );
 }
 
-function EntryDetails({ entry, plot, seasons, today, onEditPlot }: {
+function EntryDetails({ entry, plot, seasons, loans, today, onEditPlot }: {
   entry: Entry;
   plot?: Plot;
   seasons: Season[];
+  loans: Loan[];
   today: string;
   onEditPlot?: (id: string) => void;
 }) {
+  const linkedSeason = "condition" in entry ? seasons.find((season) => season.id === entry.seasonId) : undefined;
+
   return (
     <div className="dialog-detail">
       <dl className="detail-grid">
@@ -609,27 +687,45 @@ function EntryDetails({ entry, plot, seasons, today, onEditPlot }: {
         {"stage" in entry ? (
           <>
             <div className="detail-item"><dt>Tanggal tanam</dt><dd>{displayDate(entry.startDate)}</dd></div>
+            <div className="detail-item"><dt>Varietas benih</dt><dd>{entry.variety || "Belum dicatat"}</dd></div>
             <div className="detail-item"><dt>Perkiraan panen</dt><dd>{displayDate(entry.expectedHarvestDate)}</dd></div>
-            <div className="detail-item"><dt>Potensi hasil</dt><dd>{entry.expectedKg == null ? "Belum diisi" : new Intl.NumberFormat("id-ID").format(entry.expectedKg) + " kg"}</dd></div>
+            {entry.varietyDays != null && (
+              <>
+                <div className="detail-item"><dt>Umur varietas</dt><dd>{numberFormatter.format(entry.varietyDays)} hari</dd></div>
+                <div className="detail-item"><dt>Penyesuaian panen</dt><dd>{signedDayFormatter.format(entry.harvestAdjustmentDays ?? 0)} hari</dd></div>
+              </>
+            )}
+            {entry.productivityKgHa != null && (
+              <>
+                <div className="detail-item"><dt>Produktivitas rencana</dt><dd>{numberFormatter.format(entry.productivityKgHa)} kg/ha</dd></div>
+                <div className="detail-item"><dt>Kerusakan terakhir</dt><dd>{entry.damagePct == null ? "0% (asumsi)" : `${numberFormatter.format(entry.damagePct)}%`}</dd></div>
+              </>
+            )}
+            <div className="detail-item"><dt>Potensi hasil</dt><dd>{entry.expectedKg == null ? "Belum diisi" : `${numberFormatter.format(entry.expectedKg)} kg`}</dd></div>
             <div className="detail-item"><dt>Umur tanaman</dt><dd>{plantingAge(entry, today)}</dd></div>
             <div className="detail-item"><dt>Fase</dt><dd><StateBadge tone={stageTone(entry.stage)}>{STAGE_LABELS[entry.stage]}</StateBadge></dd></div>
           </>
         ) : (
           <>
             <div className="detail-item"><dt>Tanggal pengamatan</dt><dd>{displayDate(entry.date)}</dd></div>
+            <div className="detail-item"><dt>Musim tanam</dt><dd>{linkedSeason ? seasonLabel(linkedSeason) : "Belum ditautkan"}</dd></div>
             <div className="detail-item"><dt>Kondisi</dt><dd><StateBadge tone={conditionTone(entry.condition)}>{conditionLabels[entry.condition]}</StateBadge></dd></div>
+            <div className="detail-item"><dt>Kerusakan tanaman</dt><dd>{entry.damagePct == null ? "Belum dicatat" : `${numberFormatter.format(entry.damagePct)}%`}</dd></div>
             {entry.finding && <div className="detail-item field-wide"><dt>Temuan utama</dt><dd>{FINDING_LABELS[entry.finding]}</dd></div>}
           </>
         )}
         {entry.notes && <div className="detail-item field-wide"><dt>Catatan</dt><dd>{entry.notes}</dd></div>}
       </dl>
       {"condition" in entry && (
-        <ObservationRecommendations
-          date={entry.date}
-          season={seasonForObservation(seasons, entry.plotId, entry.date)}
-          condition={entry.condition}
-          finding={entry.finding ?? "umum"}
-        />
+        <>
+          <ObservationRecommendations
+            date={entry.date}
+            season={linkedSeason ?? seasonForObservation(seasons, entry.plotId, entry.date)}
+            condition={entry.condition}
+            finding={entry.finding ?? "umum"}
+          />
+          {!!entry.recommendations?.length && <InspectionSaprodiDetails recommendations={entry.recommendations} loans={loans} />}
+        </>
       )}
       {"photoUrl" in entry && entry.photoUrl && (
         <a className="ops-photo-lightbox" href={entry.photoUrl} target="_blank" rel="noopener noreferrer" aria-label="Buka foto pengamatan ukuran penuh">
@@ -640,17 +736,29 @@ function EntryDetails({ entry, plot, seasons, today, onEditPlot }: {
   );
 }
 
-export function FieldOperations({ view, registry, monitoring, onSave, onDelete, onOpenPlots, onEditPlot }: FieldOperationsProps) {
-  const [editor, setEditor] = useState<Editor>();
+export function FieldOperations({
+  view, registry, monitoring, onSave, onDelete, onOpenPlots, onEditPlot,
+  plotScopeId, initialSeasonId, createSeasonOnOpen,
+}: FieldOperationsProps) {
+  const plots = new Map(registry.plots.map((plot) => [plot.id, plot]));
+  const isCalendar = view === "kalender";
+  const isScopedCalendar = isCalendar && !!plotScopeId;
+  const scopedPlot = isScopedCalendar ? plots.get(plotScopeId) : undefined;
+  const [editor, setEditor] = useState<Editor | undefined>(() => {
+    if (!scopedPlot) return undefined;
+    if (initialSeasonId) {
+      const entry = monitoring.seasons.find((season) => season.id === initialSeasonId && season.plotId === scopedPlot.id);
+      return entry ? { kind: "seasons", mode: "detail", entry } : undefined;
+    }
+    return createSeasonOnOpen ? { kind: "seasons", mode: "edit" } : undefined;
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
   const headingId = useId();
   const today = jakartaToday();
-  const plots = new Map(registry.plots.map((plot) => [plot.id, plot]));
-  const isCalendar = view === "kalender";
   const currentKind = isCalendar ? "seasons" : "inspections";
-  const activeEditor = editor && editor.kind === currentKind && view !== "peta" ? editor : undefined;
+  const activeEditor = editor && editor.kind === currentKind && view !== "peta" && (!isScopedCalendar || scopedPlot) ? editor : undefined;
   const editorOpen = !!activeEditor;
   const name = activeEditor?.kind === "seasons" ? "musim tanam" : "pengamatan";
 
@@ -662,6 +770,10 @@ export function FieldOperations({ view, registry, monitoring, onSave, onDelete, 
   function selectEditor(next: Editor) {
     setError("");
     setEditor(next);
+  }
+
+  function openSeason(entry: Season, mode: "detail" | "edit" = "detail") {
+    selectEditor({ kind: "seasons", mode, entry });
   }
 
   function closeEditor() {
@@ -697,28 +809,49 @@ export function FieldOperations({ view, registry, monitoring, onSave, onDelete, 
     }
   }
 
-  const title = isCalendar ? "Kalender budidaya" : view === "kondisi" ? "Kondisi lahan" : "Peta lahan";
-  const description = isCalendar ? "Pantau jadwal tanam, fase tanaman, dan perkiraan panen." : view === "kondisi" ? "Catat temuan dan dokumentasikan kondisi setiap petak." : "Temukan petak dan buka petunjuk arah dari koordinat lapangan.";
+  const title = isScopedCalendar ? "Musim tanam petak" : isCalendar ? "Kalender budidaya" : view === "kondisi" ? "Kondisi lahan" : "Peta lahan";
+  const description = isScopedCalendar
+    ? scopedPlot && `${scopedPlot.name} · ${scopedPlot.code}`
+    : isCalendar ? "Pantau jadwal tanam, fase tanaman, dan perkiraan panen."
+    : view === "kondisi" ? "Catat temuan dan dokumentasikan kondisi setiap petak."
+    : "Lihat lokasi, produktivitas panen, dan petunjuk arah tiap petak.";
+  const canAddEntry = isScopedCalendar ? !!scopedPlot : registry.plots.length > 0;
 
   return (
     <div className="operations">
       <div className="page-heading">
-        <div><h1>{title}</h1><p>{description}</p></div>
+        <div><h1>{title}</h1>{description && <p>{description}</p>}</div>
         {view !== "peta" && (
-          registry.plots.length ? (
-            <button className="button button-primary" type="button" onClick={() => selectEditor({ kind: currentKind, mode: "edit" })}>
-              <FieldIcon name="plus" /> {isCalendar ? "Tambah musim tanam" : "Catat pengamatan"}
-            </button>
-          ) : onOpenPlots ? (
-            <button className="button button-secondary" type="button" onClick={onOpenPlots}>Buka data lahan</button>
-          ) : null
+          <div className="ops-field-actions">
+            {isScopedCalendar && <a className="button button-secondary" href="#kalender">Kalender semua petak</a>}
+            {canAddEntry ? (
+              <button className="button button-primary" type="button" onClick={() => selectEditor({ kind: currentKind, mode: "edit" })}>
+                <FieldIcon name="plus" /> {isCalendar ? "Tambah musim tanam" : "Catat pengamatan"}
+              </button>
+            ) : !isScopedCalendar && onOpenPlots && (
+              <button className="button button-secondary" type="button" onClick={onOpenPlots}>Buka data lahan</button>
+            )}
+          </div>
         )}
       </div>
-      {isCalendar ? (
-        <CropCalendar seasons={monitoring.seasons} plots={plots} today={today} onEntry={(entry) => selectEditor({ kind: "seasons", mode: "detail", entry })} />
+      {isScopedCalendar ? (
+        scopedPlot ? (
+          <PlotSeasonList seasons={monitoring.seasons.filter((season) => season.plotId === scopedPlot.id)} today={today} onEntry={openSeason} />
+        ) : (
+          <section className="data-panel" aria-label="Musim tanam petak">
+            <FieldEmpty icon="calendar" title="Petak tidak ditemukan" help="Buka Kalender semua petak untuk melihat musim tanam yang tersedia." />
+          </section>
+        )
+      ) : isCalendar ? (
+        <CropCalendar seasons={monitoring.seasons} plots={plots} today={today} onEntry={openSeason} />
       ) : view === "kondisi" ? (
-        <InspectionHistory inspections={monitoring.inspections} plots={plots} onEntry={(entry) => selectEditor({ kind: "inspections", mode: "detail", entry })} />
-      ) : <PlotMap registry={registry} onOpenPlots={onOpenPlots} onEditPlot={onEditPlot} />}
+        <>
+          {registry.plots.length > 0 && monitoring.inspections.length > 0 && (
+            <InspectionDamagePanel monitoring={monitoring} plots={registry.plots} />
+          )}
+          <InspectionHistory inspections={monitoring.inspections} plots={plots} seasons={monitoring.seasons} onEntry={(entry) => selectEditor({ kind: "inspections", mode: "detail", entry })} />
+        </>
+      ) : <PlotProductivityMap registry={registry} monitoring={monitoring} onOpenPlots={onOpenPlots} onEditPlot={onEditPlot} />}
 
       <dialog className="dialog-backdrop" aria-labelledby={headingId} ref={dialog} onCancel={(event) => { event.preventDefault(); closeEditor(); }} onClick={(event) => { if (event.target === event.currentTarget) closeEditor(); }}>
         {activeEditor && (
@@ -733,8 +866,10 @@ export function FieldOperations({ view, registry, monitoring, onSave, onDelete, 
               <EntryForm
                 key={activeEditor.entry?.id ?? activeEditor.kind}
                 editor={activeEditor}
-                plots={registry.plots}
+                plots={scopedPlot ? [scopedPlot] : registry.plots}
                 seasons={monitoring.seasons}
+                loans={monitoring.loans}
+                lockedPlotId={scopedPlot?.id}
                 today={today}
                 busy={busy}
                 error={error}
@@ -748,6 +883,7 @@ export function FieldOperations({ view, registry, monitoring, onSave, onDelete, 
                   entry={activeEditor.entry}
                   plot={plots.get(activeEditor.entry.plotId)}
                   seasons={monitoring.seasons}
+                  loans={monitoring.loans}
                   today={today}
                   onEditPlot={onEditPlot ? (id) => { closeEditor(); onEditPlot(id); } : undefined}
                 />

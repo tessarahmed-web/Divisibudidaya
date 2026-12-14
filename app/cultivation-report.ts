@@ -1,5 +1,5 @@
 import type { jsPDF } from "jspdf";
-import { latestInspections, plotProgress } from "./farm-monitoring-data";
+import { latestInspections, plotProgress, saprodiCents } from "./farm-monitoring-data";
 import { calculateRefaction } from "./harvest-refaction";
 import { FINDING_LABELS } from "./observation-sop";
 import { STAGE_LABELS } from "./operations-types";
@@ -41,9 +41,9 @@ type ReportPayment = {
   voidedAt: number | null;
   voidReason: string;
 };
-type PlotFarmerPair = { farmerId: string; plotId: string };
+type PlotFarmerPair = { farmerId: string; plotId: string | null };
 type DebtSummary = PlotFarmerPair & { count: number; total: number; direct: number; deducted: number; remaining: number };
-type YieldSummary = PlotFarmerPair & { count: number; complete: number; netKg: number };
+type YieldSummary = PlotFarmerPair & { plotId: string; count: number; complete: number; netKg: number };
 
 function dateLabel(date: string | number) {
   const parsed = new Date(typeof date === "number" ? date : date + "T00:00:00+07:00");
@@ -70,7 +70,7 @@ function plotLabel(plot?: Plot) {
   return plot ? lines(plot.name, plot.code) : "Petak tidak tersedia";
 }
 
-function pairKey(farmerId: string, plotId: string) {
+function pairKey(farmerId: string, plotId: string | null) {
   return JSON.stringify([farmerId, plotId]);
 }
 
@@ -256,9 +256,10 @@ export async function downloadCultivationReport(registry: Registry, monitoring: 
   const harvests = new Map(monitoring.harvests.map((harvest) => [harvest.id, harvest]));
   const inMonth = (date: string) => date.slice(0, 7) === month;
   const farmerLabel = (id: string) => farmers.get(id) ?? "Petani tidak tersedia";
+  const pairPlotLabel = (id: string | null) => id === null ? "Pinjaman atas nama petani" : plotLabel(plots.get(id));
   const byFarmerAndPlot = (a: PlotFarmerPair, b: PlotFarmerPair) =>
     farmerLabel(a.farmerId).localeCompare(farmerLabel(b.farmerId), "id") ||
-    (plots.get(a.plotId)?.name ?? "").localeCompare(plots.get(b.plotId)?.name ?? "", "id");
+    pairPlotLabel(a.plotId).localeCompare(pairPlotLabel(b.plotId), "id");
 
   const monthlyPayments = byRecentDate(payments.filter((payment) => inMonth(payment.date))).map((payment) => ({
     payment,
@@ -281,9 +282,7 @@ export async function downloadCultivationReport(registry: Registry, monitoring: 
   const debtByPair = new Map<string, DebtSummary>();
   for (const record of monitoring.loans) {
     if (record.payment !== "utang") continue;
-    const total = cents(record.quantity * record.unitPrice);
-    const direct = cents(record.paidAmount);
-    const deducted = cents(record.settledFromHarvest ?? 0);
+    const { total, direct, deducted, remaining } = saprodiCents(record);
     const key = pairKey(record.farmerId, record.plotId);
     const item = debtByPair.get(key) ?? {
       farmerId: record.farmerId, plotId: record.plotId, count: 0, total: 0, direct: 0, deducted: 0, remaining: 0,
@@ -292,7 +291,7 @@ export async function downloadCultivationReport(registry: Registry, monitoring: 
     item.total += total;
     item.direct += direct;
     item.deducted += deducted;
-    item.remaining += Math.max(0, total - direct - deducted);
+    item.remaining += remaining;
     debtByPair.set(key, item);
   }
   const debt = [...debtByPair.values()].sort(byFarmerAndPlot);
@@ -385,13 +384,13 @@ export async function downloadCultivationReport(registry: Registry, monitoring: 
     ]), "Belum ada rekam jejak musim tanam atau pengamatan.");
   }
 
-  report.section("Piutang saprodi per petani dan lahan", "Saldo berjalan per " + dateLabel(today) + ".", [
-    { label: "Petani", weight: 138 }, { label: "Nama petak / kode", weight: 143 },
+  report.section("Piutang saprodi per petani", "Saldo berjalan per " + dateLabel(today) + ".", [
+    { label: "Petani", weight: 138 }, { label: "Petak terkait", weight: 143 },
     { label: "Transaksi", weight: 72, align: "right" }, { label: "Nilai utang", weight: 104, align: "right" },
     { label: "Bayar langsung", weight: 104, align: "right" }, { label: "Potongan panen", weight: 104, align: "right" },
     { label: "Sisa piutang", weight: 104, align: "right" },
   ], debt.map(({ farmerId, plotId, count, total, direct, deducted, remaining }) => [
-    farmerLabel(farmerId), plotLabel(plots.get(plotId)), NUMBER.format(count), money(total / 100),
+    farmerLabel(farmerId), pairPlotLabel(plotId), NUMBER.format(count), money(total / 100),
     money(direct / 100), money(deducted / 100), money(remaining / 100),
   ]), "Belum ada transaksi utang saprodi.");
 

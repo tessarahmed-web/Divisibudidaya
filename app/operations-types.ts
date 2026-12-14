@@ -49,11 +49,24 @@ export type Season = {
   startDate: string;
   stage: Stage;
   expectedHarvestDate: string;
+  variety?: string | null;
+  varietyDays?: number | null;
+  harvestAdjustmentDays?: number;
+  productivityKgHa?: number | null;
+  damagePct?: number | null;
   expectedKg?: number | null;
   notes: string;
 };
 
 export type InspectionFinding = "umum" | "air" | "gulma" | "opt" | "nutrisi" | "siap-panen";
+
+export type SaprodiRecommendation = {
+  id: string;
+  item: string;
+  quantity: number;
+  unit: string;
+  detail?: string;
+};
 
 export type Inspection = {
   id: string;
@@ -61,14 +74,19 @@ export type Inspection = {
   date: string;
   condition: "baik" | "perlu-perhatian" | "kritis";
   finding?: InspectionFinding;
+  seasonId?: string | null;
+  damagePct?: number | null;
+  recommendations?: SaprodiRecommendation[];
   notes: string;
   photoUrl: string;
 };
 
 export type Loan = {
   id: string;
-  plotId: string;
+  plotId: string | null;
   farmerId: string;
+  inspectionId?: string | null;
+  recommendationId?: string | null;
   date: string;
   item: string;
   quantity: number;
@@ -89,9 +107,9 @@ export type Harvest = {
   responsible: string;
   pic: string;
   vehicle: string;
-  laborCost: number;
-  transportCost: number;
-  otherCosts: { name: string; amount: number }[];
+  laborCost?: number;
+  transportCost?: number;
+  otherCosts?: { name: string; amount: number }[];
   expectedKg: number | null;
   actualKg: number | null;
   pricePerKg: number | null;

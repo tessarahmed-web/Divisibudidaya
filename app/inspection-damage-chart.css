@@ -1,0 +1,44 @@
+.inspection-damage-chart {
+  display: grid;
+  min-width: 0;
+  gap: 0.65rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 0.8rem;
+  background: var(--surface);
+}
+
+.inspection-damage-chart h3 { font-size: 1rem; }
+.inspection-damage-chart p { color: var(--muted); font-size: 0.84rem; }
+
+.inspection-damage-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  margin: 0;
+}
+
+.inspection-damage-summary dt { color: var(--muted); font-size: 0.76rem; }
+.inspection-damage-summary dd { margin: 0.15rem 0 0; font-size: 0.88rem; font-weight: 700; }
+.inspection-damage-summary small { color: var(--muted); font-weight: 500; }
+
+.inspection-damage-plot { display: block; width: 100%; max-width: 38rem; margin-inline: auto; }
+.inspection-damage-plot line { stroke: var(--line); }
+.inspection-damage-plot text { fill: var(--muted); font-size: 12px; }
+.inspection-damage-plot polyline { fill: none; stroke: var(--green); stroke-width: 2.25; stroke-linejoin: round; stroke-linecap: round; }
+.inspection-damage-plot circle { fill: var(--green); stroke: var(--surface); stroke-width: 1.5; }
+.inspection-damage-plot .inspection-damage-harvest { stroke: #89621f; stroke-width: 1.5; stroke-dasharray: 4 3; }
+
+.inspection-damage-chart .inspection-damage-chart-legend {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.75rem;
+}
+
+.inspection-damage-chart-legend span { width: 1.2rem; border-top: 2px dashed #89621f; }
+.inspection-damage-data { border-top: 1px solid var(--line); padding-top: 0.6rem; font-size: 0.82rem; }
+.inspection-damage-data summary { cursor: pointer; color: var(--green-dark); font-weight: 700; }
+.inspection-damage-data ul { display: grid; gap: 0.22rem; margin: 0.55rem 0 0; padding: 0; list-style: none; }
+.inspection-damage-data li { display: flex; justify-content: space-between; gap: 0.5rem; color: var(--muted); }
+.inspection-damage-data li strong { color: var(--ink); }

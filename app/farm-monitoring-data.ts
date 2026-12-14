@@ -1,11 +1,10 @@
-import type { Harvest, Inspection, Monitoring, Plot, Registry, Season } from "./operations-types";
+import type { Harvest, Inspection, Loan, Monitoring, Plot, Registry, Season } from "./operations-types";
 
 type PlotProgress = {
   status: "on-progress" | "selesai" | "belum-dimulai";
   label: string;
   season: Season | undefined;
   paymentPending?: boolean;
-  debtOutstanding?: number;
 };
 
 export type ForecastRow = {
@@ -22,6 +21,18 @@ export function latestInspections(monitoring: Monitoring): Map<string, Inspectio
     if (!previous || inspection.date > previous.date) latest.set(inspection.plotId, inspection);
   }
   return latest;
+}
+
+export function saprodiCents(loan: Loan) {
+  const cents = (amount: number) => Math.round((amount + Number.EPSILON) * 100);
+  const total = cents(loan.quantity * loan.unitPrice);
+  const settled = loan.settledFromHarvest ?? 0;
+  return {
+    total,
+    direct: cents(loan.paidAmount),
+    deducted: cents(settled),
+    remaining: loan.payment === "utang" ? Math.max(0, cents(total / 100 - loan.paidAmount - settled)) : 0,
+  };
 }
 
 function plansForPlot(plotId: string, harvests: Harvest[]) {
@@ -46,19 +57,13 @@ export function plotProgress(plotId: string, monitoring: Monitoring): PlotProgre
     const settlement = monitoring.settlements?.find((item) => item.harvestId === harvest.id);
     return settlement?.remainingAmount !== 0;
   });
-  const debtOutstanding = monitoring.loans
-    .filter((loan) => loan.plotId === plotId && loan.payment === "utang")
-    .reduce((total, loan) => {
-      const remaining = loan.quantity * loan.unitPrice - loan.paidAmount - (loan.settledFromHarvest ?? 0);
-      return total + Math.max(0, Math.round(remaining * 100) / 100);
-    }, 0);
   if (actualHarvests.some((harvest) => (harvest.actualKg ?? 0) > 0) &&
-      !unsettled && debtOutstanding === 0 && harvests.every((harvest) => harvest.actualKg !== null)) {
+      !unsettled && harvests.every((harvest) => harvest.actualKg !== null)) {
     return { status: "selesai", label: "Selesai", season };
   }
-  if (season || harvests.length > 0 || debtOutstanding > 0 ||
+  if (season || harvests.length > 0 ||
       monitoring.inspections.some((entry) => entry.plotId === plotId)) {
-    return { status: "on-progress", label: "On progress", season, paymentPending: unsettled, debtOutstanding };
+    return { status: "on-progress", label: "On progress", season, paymentPending: unsettled };
   }
   return { status: "belum-dimulai", label: "Belum dimulai", season };
 }
@@ -84,7 +89,7 @@ export function harvestForecast(registry: Registry, monitoring: Monitoring, toda
     rows.push({
       plot,
       season: season ?? null,
-      date: plan?.date ?? season?.expectedHarvestDate ?? "",
+      date: season?.expectedHarvestDate || plan?.date || "",
       expectedKg,
     });
   }

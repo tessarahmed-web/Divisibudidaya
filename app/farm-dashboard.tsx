@@ -3,20 +3,21 @@ import { clearSession, getSession } from "./gas-api";
 import type { FormEvent } from "react";
 import { CultivationOverview } from "./cultivation-overview";
 import { FarmerHistory } from "./farmer-history";
-import { plotProgress } from "./farm-monitoring-data";
+import { latestInspections, plotProgress } from "./farm-monitoring-data";
 import { FieldOperations } from "./field-operations";
 import { FinanceOperations } from "./finance-operations";
-import { FINDING_LABELS, ObservationRecommendations } from "./observation-recommendations";
 import { isActiveSeason, jakartaToday, relativeDays } from "./operations-types";
-import type { DeleteMonitoring, Farmer, Inspection, InspectionFinding, Monitoring, MonitoringKind, Plot, Registry, SaveMonitoring, Season } from "./operations-types";
-import { plantingAge, seasonForObservation } from "./planting-age";
+import type { DeleteMonitoring, Farmer, Inspection, Monitoring, MonitoringKind, Plot, Registry, SaveMonitoring } from "./operations-types";
+import { plantingAge } from "./planting-age";
+import { plotProductivity } from "./plot-productivity";
+import { PlotProductivityTrend } from "./plot-productivity-trend";
+import { plotSeasonHref, PlotSeasonPanel } from "./plot-season-panel";
 
 type View = keyof typeof VIEWS;
+type Route = { view: View; plotScopeId?: string; initialSeasonId?: string; createSeasonOnOpen?: boolean };
 type Kind = "farmers" | "plots";
 type RecordStatus = Farmer["status"] | Plot["status"];
 type MonitoringRecord = Monitoring[MonitoringKind][number];
-type PlotIntake = { plot: Plot; inspection?: Inspection; season?: Season };
-type PlantingDates = Pick<Season, "startDate" | "expectedHarvestDate">;
 type Modal = {
   mode: "edit" | "detail" | "delete";
   kind: Kind;
@@ -117,12 +118,17 @@ const INSPECTION_CONDITIONS: Record<Inspection["condition"], string> = {
   "perlu-perhatian": "Perlu perhatian",
   kritis: "Kritis",
 };
-const PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"];
-const MAX_PHOTO_SIZE = 5 * 1024 * 1024;
 
-function getView(): View {
-  const hash = window.location.hash.slice(1);
-  return Object.hasOwn(VIEWS, hash) ? hash as View : "ringkasan";
+function getRoute(): Route {
+  if (typeof window === "undefined") return { view: "ringkasan" };
+  const [name, query] = window.location.hash.slice(1).split("?", 2);
+  const view = Object.hasOwn(VIEWS, name) ? name as View : "ringkasan";
+  if (view !== "kalender") return { view };
+  const params = new URLSearchParams(query);
+  const plotScopeId = params.get("plotId") || undefined;
+  if (!plotScopeId) return { view };
+  const initialSeasonId = params.get("seasonId") || undefined;
+  return { view, plotScopeId, initialSeasonId, createSeasonOnOpen: !initialSeasonId && params.get("new") === "1" };
 }
 
 function formatNumber(value: number) {
@@ -256,6 +262,7 @@ function RecordTable({
   plotCounts,
   monitoring,
   today,
+  showSeasonActions,
   onDetail,
   onEdit,
 }: {
@@ -265,6 +272,7 @@ function RecordTable({
   plotCounts: Map<string, number>;
   monitoring?: Monitoring;
   today: string;
+  showSeasonActions: boolean;
   onDetail: (kind: Kind, id: string) => void;
   onEdit: (kind: Kind, id: string) => void;
 }) {
@@ -303,6 +311,12 @@ function RecordTable({
                         {record.name}
                       </button>
                       <small>{record.code}{affiliation ? " · " + affiliation : ""}</small>
+                      {plot && showSeasonActions && (
+                        <a className="button button-secondary plot-season-small plot-season-action" href={plotSeasonHref(plot.id)}
+                          aria-label={`Musim tanam ${plot.name}`}>
+                          <Icon name="calendar" /> Musim tanam
+                        </a>
+                      )}
                     </div>
                   </div>
                 </td>
@@ -350,7 +364,7 @@ function DetailItem({ label, children }: { label: string; children: React.ReactN
 }
 
 export default function FarmDashboard() {
-  const [view, setView] = useState<View>("ringkasan");
+  const [{ view, plotScopeId, initialSeasonId, createSeasonOnOpen }, setRoute] = useState(getRoute);
   const [overviewTab, setOverviewTab] = useState<Kind>("farmers");
   const [mobileMenu, setMobileMenu] = useState(false);
   const [registry, setRegistry] = useState<Registry>({ farmers: [], plots: [] });
@@ -369,29 +383,21 @@ export default function FarmDashboard() {
   const [page, setPage] = useState(1);
   const [modal, setModal] = useState<Modal | null>(null);
   const [draft, setDraft] = useState<Draft>(() => makeDraft("farmers"));
-  const [plantingDraft, setPlantingDraft] = useState<PlantingDates | null>(null);
-  const [addSeason, setAddSeason] = useState(false);
-  const [addObservation, setAddObservation] = useState(false);
-  const [observationDate, setObservationDate] = useState(jakartaToday);
-  const [observationCondition, setObservationCondition] = useState<Inspection["condition"] | "">("");
-  const [observationFinding, setObservationFinding] = useState<InspectionFinding>("umum");
-  const [observationPhoto, setObservationPhoto] = useState<File | null>(null);
   const [formError, setFormError] = useState("");
   const [saving, setSaving] = useState(false);
   const [locating, setLocating] = useState(false);
   const [locationMessage, setLocationMessage] = useState("");
   const [toast, setToast] = useState("");
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const photoInput = useRef<HTMLInputElement>(null);
   const isSubmitting = useRef(false);
   const locationRequest = useRef(0);
   const dataRevision = useRef(0);
   const pendingWrites = useRef(0);
-  const settlementRefresh = useRef(0);
+  const totalsRefresh = useRef(0);
 
   useEffect(() => {
     function onHashChange() {
-      setView(getView());
+      setRoute(getRoute());
       setMobileMenu(false);
       setQuery("");
       setStatusFilter("");
@@ -538,11 +544,8 @@ export default function FarmDashboard() {
   const selectedPlotProgress = selectedRecord && "area" in selectedRecord && !monitoringLoading && !monitoringError
     ? plotProgress(selectedRecord.id, monitoring) : undefined;
   const selectedSeason = selectedPlotProgress?.season;
-  const editableSeason = selectedSeason && isActiveSeason(selectedSeason) ? selectedSeason : undefined;
-  const plantingDates = plantingDraft ?? {
-    startDate: editableSeason?.startDate ?? "",
-    expectedHarvestDate: editableSeason?.expectedHarvestDate ?? "",
-  };
+  const selectedInspection = modal?.mode === "detail" && selectedRecord && selectedPlotProgress
+    ? latestInspections(monitoring).get(selectedRecord.id) : undefined;
   const reminderCount = monitoring.seasons.filter((season) =>
     isActiveSeason(season) && season.expectedHarvestDate && relativeDays(today, season.expectedHarvestDate) <= 7,
   ).length;
@@ -568,7 +571,7 @@ export default function FarmDashboard() {
 
   function navigate(to: View) {
     setMobileMenu(false);
-    if (to !== view) window.location.hash = to;
+    if (to !== view || plotScopeId) window.location.hash = to;
   }
 
   function resetFilters() {
@@ -585,18 +588,7 @@ export default function FarmDashboard() {
     setLocating(false);
     setLocationMessage("");
     setDraft(makeDraft(nextKind, record));
-    setPlantingDraft(null);
-    setAddSeason(false);
-    setAddObservation(false);
-    resetObservation();
     setModal({ mode, kind: nextKind, id });
-  }
-
-  function resetObservation() {
-    setObservationDate(jakartaToday());
-    setObservationCondition("");
-    setObservationFinding("umum");
-    setObservationPhoto(null);
   }
 
   function beginDataWrite() {
@@ -618,11 +610,6 @@ export default function FarmDashboard() {
 
   function updateDraft<Key extends keyof Draft>(field: Key, value: Draft[Key]) {
     setDraft((previous) => ({ ...previous, [field]: value }));
-  }
-
-  function updatePlantingDate(field: keyof PlantingDates, value: string) {
-    setPlantingDraft({ ...plantingDates, [field]: value });
-    setFormError("");
   }
 
   function updateCoordinate(field: "latitude" | "longitude", value: string) {
@@ -681,7 +668,7 @@ export default function FarmDashboard() {
           ...(recordKind === "harvests" && { settlements: previous.settlements?.filter((record) => record.harvestId !== id) }),
         };
       });
-      if (recordKind === "loans" || recordKind === "harvests") await refreshSettlementState().catch(() => {});
+      await refreshMonitoringTotals().catch(() => {});
       setLastUpdated(Date.now());
       setToast("Data berhasil disimpan.");
     } finally {
@@ -698,6 +685,7 @@ export default function FarmDashboard() {
         [recordKind]: previous[recordKind].filter((record) => record.id !== id),
         ...(recordKind === "harvests" && { settlements: previous.settlements?.filter((record) => record.harvestId !== id) }),
       }));
+      if (recordKind === "inspections") await refreshMonitoringTotals().catch(() => {});
       setLastUpdated(Date.now());
       setToast("Data berhasil dihapus.");
     } finally {
@@ -705,14 +693,19 @@ export default function FarmDashboard() {
     }
   };
 
-  async function refreshSettlementState() {
-    const request = ++settlementRefresh.current;
+  async function refreshMonitoringTotals() {
+    const request = ++totalsRefresh.current;
+    const revision = dataRevision.current;
     const result = await fetchJson<Monitoring>("/api/monitoring", { cache: "no-store" });
-    if (settlementRefresh.current !== request) return;
+    if (totalsRefresh.current !== request || revision !== dataRevision.current) return;
     const offsets = new Map(result.loans.map((loan) => [loan.id, loan.settledFromHarvest ?? 0]));
+    const seasons = new Map(result.seasons.map((season) => [season.id, season]));
+    const harvests = new Map(result.harvests.map((harvest) => [harvest.id, harvest]));
     setMonitoring((previous) => ({
       ...previous,
       settlements: result.settlements ?? previous.settlements,
+      seasons: previous.seasons.map((season) => seasons.get(season.id) ?? season),
+      harvests: previous.harvests.map((harvest) => harvest.actualKg === null ? harvests.get(harvest.id) ?? harvest : harvest),
       loans: previous.loans.map((loan) => ({
         ...loan,
         settledFromHarvest: offsets.get(loan.id) ?? loan.settledFromHarvest,
@@ -724,7 +717,7 @@ export default function FarmDashboard() {
   async function refreshLoanDeductions() {
     const finishWrite = beginDataWrite();
     try {
-      await refreshSettlementState();
+      await refreshMonitoringTotals();
     } catch {
       setToast("Saldo saprodi dan status panen belum bisa diperbarui.");
     } finally {
@@ -769,43 +762,6 @@ export default function FarmDashboard() {
         ? { phone: draft.phone.trim(), address: draft.address.trim() }
         : { farmerId: draft.farmerId, ownerId: draft.ownerId || null, area, latitude, longitude }),
     };
-    let intake: FormData | undefined;
-    if (!deleting && recordKind === "plots" && (!id || addObservation)) {
-      const fields = new FormData(event.currentTarget);
-      if (!observationDate || !observationCondition) {
-        setFormError("Isi tanggal pengamatan dan pilih kondisi lahan.");
-        return;
-      }
-      if (observationPhoto && (!PHOTO_TYPES.includes(observationPhoto.type) || observationPhoto.size === 0 || observationPhoto.size > MAX_PHOTO_SIZE)) {
-        setFormError("Pilih foto JPG, PNG, atau WebP dengan ukuran maksimal 5 MB.");
-        return;
-      }
-      intake = new FormData();
-      intake.set("inspection", JSON.stringify({
-        date: observationDate,
-        condition: observationCondition,
-        finding: observationFinding,
-        notes: String(fields.get("inspectionNotes") ?? "").trim(),
-      }));
-      if (observationPhoto) intake.set("photo", observationPhoto);
-    }
-    if (!deleting && recordKind === "plots" && plantingDraft && (plantingDates.startDate || plantingDates.expectedHarvestDate)) {
-      const startDate = plantingDates.startDate || editableSeason?.startDate || "";
-      const expectedHarvestDate = plantingDates.expectedHarvestDate || editableSeason?.expectedHarvestDate || "";
-      if (!startDate) {
-        setFormError("Isi tanggal tanam untuk mencatat perkiraan panen.");
-        return;
-      }
-      if (expectedHarvestDate && expectedHarvestDate < startDate) {
-        setFormError("Perkiraan panen harus sama dengan atau setelah tanggal tanam.");
-        return;
-      }
-      if (!editableSeason || startDate !== editableSeason.startDate || expectedHarvestDate !== editableSeason.expectedHarvestDate) {
-        intake ??= new FormData();
-        intake.set("season", JSON.stringify({ id: editableSeason?.id, startDate, expectedHarvestDate }));
-      }
-    }
-    if (intake) intake.set("plot", JSON.stringify(payload));
     const url = "/api/" + recordKind + (id ? "/" + encodeURIComponent(id) : "");
     const finishWrite = beginDataWrite();
     isSubmitting.current = true;
@@ -813,25 +769,13 @@ export default function FarmDashboard() {
     setFormError("");
 
     try {
-      const method = deleting ? "DELETE" : id ? "PATCH" : "POST";
-      let saved: Farmer | Plot | undefined;
-      if (intake) {
-        const { plot, inspection, season } = await fetchJson<PlotIntake>(url, { method, body: intake });
-        saved = plot;
-        setMonitoring((previous) => ({
-          ...previous,
-          inspections: inspection ? [inspection, ...previous.inspections.filter((record) => record.id !== inspection.id)] : previous.inspections,
-          seasons: season ? [season, ...previous.seasons.filter((record) => record.id !== season.id)] : previous.seasons,
-        }));
-      } else if (deleting) {
-        await fetchJson(url, { method });
-      } else {
-        saved = await fetchJson<Farmer | Plot>(url, {
-          method,
+      const saved = deleting
+        ? await fetchJson(url, { method: "DELETE" })
+        : await fetchJson<Farmer | Plot>(url, {
+          method: id ? "PATCH" : "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
         });
-      }
 
       function updateRecords<T extends Farmer | Plot>(records: T[]) {
         if (deleting) return records.filter((record) => record.id !== id);
@@ -844,6 +788,7 @@ export default function FarmDashboard() {
       setRegistry((previous) => recordKind === "farmers"
         ? { ...previous, farmers: updateRecords(previous.farmers) }
         : { ...previous, plots: updateRecords(previous.plots) });
+      if (recordKind === "plots" && mode === "edit") await refreshMonitoringTotals().catch(() => {});
       setLastUpdated(Date.now());
       setToast(deleting ? "Data berhasil dihapus." : "Data berhasil disimpan.");
       setModal(null);
@@ -888,6 +833,7 @@ export default function FarmDashboard() {
         plotCounts={plotCounts}
         monitoring={monitoringLoading || monitoringError ? undefined : monitoring}
         today={today}
+        showSeasonActions={view === "lahan"}
         onDetail={(recordKind, id) => openModal("detail", recordKind, id)}
         onEdit={(recordKind, id) => openModal("edit", recordKind, id)}
       />
@@ -904,16 +850,6 @@ export default function FarmDashboard() {
         : (modal.id ? "Edit " : "Tambah ") + RECORD_NAMES[modal.kind];
   const canAdd = !loading && !loadError;
   const plotNeedsFarmer = modal?.mode === "edit" && modal.kind === "plots" && !registry.farmers.length;
-  const plantingAvailable = !modal?.id || (!monitoringLoading && !monitoringError);
-  const showObservation = modal?.kind === "plots" && (!modal.id || addObservation);
-  const newPlantingDate = plantingDraft?.startDate && plantingDraft.startDate !== editableSeason?.startDate
-    ? plantingDraft.startDate : "";
-  let observationSeason: Pick<Season, "startDate" | "stage"> | undefined;
-  if (showObservation) {
-    observationSeason = newPlantingDate
-      ? { startDate: newPlantingDate, stage: editableSeason?.stage ?? (newPlantingDate > today ? "persiapan" : "tanam") }
-      : seasonForObservation(monitoring.seasons, modal?.id ?? "", observationDate);
-  }
   const usesMonitoring = view !== "peta";
   const operationLoading = loading || (usesMonitoring && monitoringLoading);
   const operationError = loadError || (usesMonitoring ? monitoringError : "");
@@ -1188,8 +1124,11 @@ export default function FarmDashboard() {
             />
           ) : (
             <FieldOperations
-              key={view}
+              key={JSON.stringify([view, plotScopeId, initialSeasonId, createSeasonOnOpen])}
               view={view}
+              plotScopeId={plotScopeId}
+              initialSeasonId={initialSeasonId}
+              createSeasonOnOpen={createSeasonOnOpen}
               registry={registry}
               monitoring={monitoring}
               onSave={saveMonitoring}
@@ -1302,114 +1241,6 @@ export default function FarmDashboard() {
                       {modal.kind === "plots" ? "Catatan petak (opsional)" : "Catatan (opsional)"}
                       <textarea name="notes" rows={3} maxLength={1000} value={draft.notes} onChange={(event) => updateDraft("notes", event.target.value)} />
                     </label>
-                    {modal.kind === "plots" && (
-                      <section className="operation-section field-wide" aria-labelledby="plot-planting-title">
-                        <h3 id="plot-planting-title">Jadwal tanam dan panen</h3>
-                        {!plantingAvailable && (
-                          <>
-                            <p role="status">{monitoringError ? "Jadwal tanam belum bisa dimuat." : "Memuat jadwal tanam…"}</p>
-                            {monitoringError && (
-                              <button className="button button-secondary" type="button" onClick={() => setMonitoringAttempt((attempt) => attempt + 1)}>Coba lagi</button>
-                            )}
-                          </>
-                        )}
-                        {plantingAvailable && selectedSeason && !editableSeason && (
-                          <>
-                            <p>Musim tanam terakhir sudah selesai.</p>
-                            <button className="button button-secondary" type="button" aria-expanded={addSeason}
-                              aria-controls={addSeason ? "plot-planting-fields" : undefined} disabled={saving}
-                              onClick={() => { setPlantingDraft(null); setAddSeason(!addSeason); setFormError(""); }}>
-                              <Icon name={addSeason ? "close" : "plus"} />
-                              {addSeason ? "Batalkan musim baru" : "Mulai musim tanam baru"}
-                            </button>
-                          </>
-                        )}
-                        {plantingAvailable && (!selectedSeason || editableSeason || addSeason) && (
-                          <>
-                            <p>
-                              Umur tanaman dihitung dari tanggal tanam. Jadwal tersimpan di Kalender Panen.
-                              {editableSeason && " Tanggal yang dikosongkan tetap memakai nilai tersimpan."}
-                            </p>
-                            <div className="form-grid" id="plot-planting-fields">
-                              <label className="field">
-                                Tanggal tanam{editableSeason ? "" : " (opsional)"}
-                                <input name="plantingDate" type="date" value={plantingDates.startDate}
-                                  onChange={(event) => updatePlantingDate("startDate", event.target.value)} />
-                              </label>
-                              <label className="field">
-                                Perkiraan panen (opsional)
-                                <input name="plantingHarvestDate" type="date" min={plantingDates.startDate || editableSeason?.startDate || undefined}
-                                  value={plantingDates.expectedHarvestDate} onChange={(event) => updatePlantingDate("expectedHarvestDate", event.target.value)} />
-                              </label>
-                            </div>
-                          </>
-                        )}
-                      </section>
-                    )}
-                    {modal.kind === "plots" && modal.id && (
-                      <div className="field-wide">
-                        <button
-                          className="button button-secondary"
-                          type="button"
-                          aria-expanded={addObservation}
-                          aria-controls={addObservation ? "plot-observation-fields" : undefined}
-                          onClick={() => { setAddObservation(!addObservation); resetObservation(); setFormError(""); }}
-                          disabled={saving}
-                        >
-                          <Icon name={addObservation ? "close" : "plus"} />
-                          {addObservation ? "Batalkan pengamatan baru" : "Tambah pengamatan baru (opsional)"}
-                        </button>
-                      </div>
-                    )}
-                    {showObservation && (
-                      <section id="plot-observation-fields" className="operation-section field-wide" aria-labelledby="plot-observation-title">
-                        <h3 id="plot-observation-title">{modal.id ? "Pengamatan baru" : "Pengamatan awal"}</h3>
-                        <div className="form-grid">
-                          <label className="field">
-                            Tanggal pengamatan
-                            <input name="inspectionDate" type="date" value={observationDate} required
-                              onChange={(event) => setObservationDate(event.target.value)} />
-                          </label>
-                          <label className="field">
-                            Kondisi lahan
-                            <select name="inspectionCondition" value={observationCondition} required
-                              onChange={(event) => setObservationCondition(event.target.value as Inspection["condition"] | "")}>
-                              <option value="">Pilih kondisi</option>
-                              {Object.entries(INSPECTION_CONDITIONS).map(([condition, label]) => <option key={condition} value={condition}>{label}</option>)}
-                            </select>
-                          </label>
-                          <label className="field field-wide">
-                            Temuan utama
-                            <select name="inspectionFinding" value={observationFinding}
-                              onChange={(event) => setObservationFinding(event.target.value as InspectionFinding)}>
-                              {Object.entries(FINDING_LABELS).map(([finding, label]) => <option key={finding} value={finding}>{label}</option>)}
-                            </select>
-                          </label>
-                          <label className="field field-wide">
-                            Catatan pengamatan (opsional)
-                            <textarea name="inspectionNotes" rows={2} maxLength={2000} />
-                          </label>
-                          <div className="field field-wide">
-                            <label htmlFor="plot-observation-photo">Foto kondisi (opsional)</label>
-                            <input id="plot-observation-photo" ref={photoInput} type="file" accept={PHOTO_TYPES.join(",")} aria-describedby="plot-observation-photo-help"
-                              onChange={(event) => { setObservationPhoto(event.target.files?.[0] ?? null); setFormError(""); }} />
-                            <small id="plot-observation-photo-help">JPG, PNG, atau WebP · maksimal 5 MB</small>
-                            {observationPhoto && (
-                              <div>
-                                <button className="button button-secondary" type="button" disabled={saving} onClick={() => {
-                                  if (photoInput.current) photoInput.current.value = "";
-                                  setObservationPhoto(null);
-                                  setFormError("");
-                                }}>Hapus foto</button>
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                        {observationDate && observationCondition && (
-                          <ObservationRecommendations date={observationDate} season={observationSeason} condition={observationCondition} finding={observationFinding} />
-                        )}
-                      </section>
-                    )}
                   </div>
                 )}
                 {formError && <p className="notice notice-error" role="alert">{formError}</p>}
@@ -1468,11 +1299,13 @@ export default function FarmDashboard() {
                       <DetailItem label="Tanggal tanam">{selectedPlotProgress ? formatDate(selectedSeason?.startDate) : "Belum tersedia"}</DetailItem>
                       <DetailItem label="Perkiraan panen">
                         {selectedPlotProgress ? formatDate(selectedSeason?.expectedHarvestDate) : "Belum tersedia"}
-                        {selectedSeason && (
-                          <button className="record-link detail-map-link" type="button" onClick={() => { closeModal(); navigate("kalender"); }}>
-                            Buka Kalender Panen
-                          </button>
-                        )}
+                        <a className="record-link detail-map-link" href={plotSeasonHref(selectedRecord.id)} onClick={closeModal}>Buka Kalender</a>
+                      </DetailItem>
+                      <DetailItem label="Pengamatan terakhir">
+                        {selectedInspection
+                          ? `${formatDate(selectedInspection.date)} · ${INSPECTION_CONDITIONS[selectedInspection.condition]}`
+                          : selectedPlotProgress ? "Belum dicatat" : "Belum tersedia"}
+                        <a className="record-link detail-map-link" href="#kondisi" onClick={closeModal}>Buka Kondisi Lahan</a>
                       </DetailItem>
                       <DetailItem label="Progres budidaya">
                         <PlotProgressBadge progress={selectedPlotProgress} />
@@ -1481,6 +1314,12 @@ export default function FarmDashboard() {
                   )}
                   {selectedRecord.notes && <DetailItem label="Catatan">{selectedRecord.notes}</DetailItem>}
                 </dl>
+                {"area" in selectedRecord && (
+                  <>
+                    <PlotSeasonPanel plot={selectedRecord} monitoring={selectedPlotProgress ? monitoring : undefined} loading={monitoringLoading} onNavigate={closeModal} />
+                    {selectedPlotProgress && <PlotProductivityTrend productivity={plotProductivity(selectedRecord, monitoring)} />}
+                  </>
+                )}
                 {modal.kind === "farmers" && (
                   <div className="linked-records">
                     <h3>Petak terkait ({formatNumber(linkedPlots.length)})</h3>

@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import type { ReactNode } from "react";
+import { saprodiCents } from "./farm-monitoring-data";
 import type { Farmer, Monitoring, Plot, Registry } from "./operations-types";
 import "./farmer-history.css";
 
@@ -69,13 +70,14 @@ function Amounts({ entries }: { entries: { label: string; cents: number | null }
   );
 }
 
-function PlotGroups<T extends { plotId: string }>({ records, plots, onOpenPlot, renderEntry }: {
+function PlotGroups<T extends { plotId: string | null }>({ records, plots, onOpenPlot, unassignedLabel, renderEntry }: {
   records: T[];
   plots: Map<string, Plot>;
   onOpenPlot?: (plotId: string) => void;
+  unassignedLabel?: string;
   renderEntry: (record: T) => ReactNode;
 }) {
-  const groups = new Map<string, T[]>();
+  const groups = new Map<string | null, T[]>();
   for (const record of records) {
     const group = groups.get(record.plotId);
     if (group) group.push(record);
@@ -83,13 +85,14 @@ function PlotGroups<T extends { plotId: string }>({ records, plots, onOpenPlot, 
   }
 
   return [...groups].map(([plotId, entries]) => {
-    const plot = plots.get(plotId);
+    const plot = plotId === null ? undefined : plots.get(plotId);
+    const label = plotId === null ? unassignedLabel : plot?.name;
     return (
-      <div className="farmer-history-plot" key={plotId}>
+      <div className="farmer-history-plot" key={plotId ?? "unassigned"}>
         <h4>
           {plot && onOpenPlot ? (
-            <button className="record-link" type="button" onClick={() => onOpenPlot(plotId)}>{plot.name}</button>
-          ) : plot?.name ?? "Petak tidak tersedia"}
+            <button className="record-link" type="button" onClick={() => onOpenPlot(plot.id)}>{plot.name}</button>
+          ) : label ?? "Petak tidak tersedia"}
           {plot && <span>{plot.code}</span>}
         </h4>
         <ul className="farmer-history-list">{entries.map(renderEntry)}</ul>
@@ -137,20 +140,18 @@ export function FarmerHistory({ farmer, registry, monitoring, onOpenPlot }: Farm
   const current = load?.farmerId === farmer.id ? load : null;
   const plots = new Map(registry.plots.map((plot) => [plot.id, plot]));
   const harvests = new Map(monitoring.harvests.map((harvest) => [harvest.id, harvest]));
+  const inspections = new Map(monitoring.inspections.map((inspection) => [inspection.id, inspection]));
   const loans = monitoring.loans
     .filter((loan) => loan.farmerId === farmer.id)
     .sort((first, second) => second.date.localeCompare(first.date))
     .map((loan) => {
-      const total = toCents(loan.quantity * loan.unitPrice);
-      const settled = loan.settledFromHarvest ?? 0;
-      const direct = toCents(loan.paidAmount);
-      const deducted = toCents(settled);
-      const balance = loan.payment === "utang" ? Math.max(0, toCents(total / 100 - loan.paidAmount - settled)) : 0;
-      return { loan, plotId: loan.plotId, total, direct, deducted, balance };
+      const inspection = loan.inspectionId ? inspections.get(loan.inspectionId) : undefined;
+      const proposal = inspection?.recommendations?.find((item) => item.id === loan.recommendationId);
+      return { loan, plotId: loan.plotId, inspection, proposal, ...saprodiCents(loan) };
     });
   const payments = current?.status === "ready" ? current.payments.map((payment) => ({
     ...payment,
-    plotId: payment.plotId || harvests.get(payment.harvestId)?.plotId || "",
+    plotId: payment.plotId || harvests.get(payment.harvestId)?.plotId || null,
     ...paymentAmounts(payment),
   })) : [];
   const validTotal = current?.status === "ready"
@@ -169,7 +170,7 @@ export function FarmerHistory({ farmer, registry, monitoring, onOpenPlot }: Farm
       <h3 id={headingId}>Riwayat transaksi</h3>
       <Amounts entries={[
         { label: "Nilai saprodi", cents: loans.reduce((sum, item) => sum + item.total, 0) },
-        { label: "Sisa utang saprodi", cents: loans.reduce((sum, item) => sum + item.balance, 0) },
+        { label: "Sisa utang saprodi", cents: loans.reduce((sum, item) => sum + item.remaining, 0) },
         { label: "Pembayaran panen tercatat", cents: validTotal },
       ]} />
 
@@ -185,23 +186,30 @@ export function FarmerHistory({ farmer, registry, monitoring, onOpenPlot }: Farm
               records={loans.slice(0, limit)}
               plots={plots}
               onOpenPlot={onOpenPlot}
-              renderEntry={({ loan, total, direct, deducted, balance }) => (
+              unassignedLabel="Pinjaman atas nama petani"
+              renderEntry={({ loan, inspection, proposal, total, direct, deducted, remaining }) => (
                 <li key={loan.id} className="farmer-history-entry">
                   <div className="farmer-history-entry-heading">
                     <div>
                       <strong>{loan.item}</strong>
                       <p><time dateTime={loan.date}>{dateLabel(loan.date)}</time></p>
                     </div>
-                    <span className={"status-badge " + (balance > 0 ? "status-pending" : "status-ok")}>
-                      {loan.payment === "tunai" ? "Tunai" : balance > 0 ? "Utang" : "Utang lunas"}
+                    <span className={"status-badge " + (remaining > 0 ? "status-pending" : "status-ok")}>
+                      {loan.payment === "tunai" ? "Tunai" : remaining > 0 ? "Utang" : "Utang lunas"}
                     </span>
                   </div>
                   <p className="farmer-history-note">{number.format(loan.quantity)} {loan.unit} · {currency.format(loan.unitPrice)} per {loan.unit}</p>
+                  {(loan.inspectionId || loan.recommendationId) && (
+                    <p className="farmer-history-note">
+                      Dari pengamatan{inspection && <> <time dateTime={inspection.date}>{dateLabel(inspection.date)}</time></>}
+                      {proposal && <> · Usulan {number.format(proposal.quantity)} {proposal.unit}</>}
+                    </p>
+                  )}
                   <Amounts entries={[
                     { label: "Nilai transaksi", cents: total },
                     { label: "Bayar langsung", cents: direct },
                     { label: "Potongan panen", cents: deducted },
-                    { label: "Sisa utang", cents: balance },
+                    { label: "Sisa utang", cents: remaining },
                   ]} />
                   {loan.notes && <p className="farmer-history-note">{loan.notes}</p>}
                 </li>

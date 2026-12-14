@@ -1,0 +1,29 @@
+.plot-season-panel {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 0.7rem;
+  padding: 0.85rem;
+}
+
+.plot-season-panel-heading,
+.plot-season-row-heading,
+.plot-season-row-details {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.55rem 0.75rem;
+}
+
+.plot-season-panel-heading h3 { margin: 0; font-size: 1rem; }
+.plot-season-list { margin: 0.75rem 0 0; padding: 0; list-style: none; }
+.plot-season-row { display: grid; gap: 0.55rem; border-top: 1px solid var(--line); padding: 0.7rem 0 0.55rem; }
+.plot-season-row:last-child { padding-bottom: 0; }
+.plot-season-row-heading { align-items: start; }
+.plot-season-row-heading strong { display: block; font-size: 0.86rem; overflow-wrap: anywhere; }
+.plot-season-row-heading small, .plot-season-dates dt, .plot-season-empty { color: var(--muted); font-size: 0.8rem; }
+.plot-season-empty { margin: 0.65rem 0 0; }
+.plot-season-dates { display: flex; flex: 1; flex-wrap: wrap; gap: 0.5rem 0.95rem; margin: 0; }
+.plot-season-dates dd { margin: 0.13rem 0 0; color: var(--ink); font-size: 0.83rem; font-weight: 650; }
+.plot-season-small { min-height: 2.12rem; padding: 0.4rem 0.58rem; font-size: 0.78rem; white-space: nowrap; }
+.plot-season-action { margin-top: 0.38rem; }

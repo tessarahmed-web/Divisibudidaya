@@ -1,0 +1,62 @@
+.productivity-map-layout { display: grid; gap: 1rem; }
+.productivity-map-content { display: grid; gap: 1rem; padding: 1rem 1.15rem 1.2rem; }
+.productivity-map-controls { display: grid; gap: .85rem; grid-template-columns: minmax(0, 1fr) minmax(10rem, 15rem); }
+.productivity-map-surface { position: relative; isolation: isolate; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius); }
+.productivity-map-canvas { min-height: 22rem; height: clamp(22rem, 52vh, 37rem); background: #e8eee4; }
+.productivity-map-fit { position: absolute; right: .55rem; top: .55rem; z-index: 650; box-shadow: 0 2px 6px #15261e16; }
+.productivity-map-key { display: flex; flex-wrap: wrap; gap: .52rem 1.1rem; color: var(--muted); font-size: .88rem; }
+.productivity-map-key span { display: inline-flex; align-items: center; gap: .4rem; }
+.productivity-map-key i { width: .85rem; height: .85rem; border-radius: 50%; background: #246045; }
+.productivity-map-key span + span i { background: #f3f6f0; border: 1px solid #87998b; }
+.productivity-map-note { color: var(--muted); font-size: .88rem; }
+.productivity-pin-label {
+  display: grid;
+  place-items: center;
+  min-height: 30px;
+  border: 2px solid #87998b;
+  border-radius: 1.1rem;
+  color: #314a3c;
+  background: #f3f6f0;
+  box-shadow: 0 2px 4px #15261e25;
+  font: 700 .86rem/1 "DM Sans", system-ui, sans-serif;
+}
+.productivity-pin-label.has-yield { border-color: #fff; color: #fff; background: #246045; }
+.productivity-pin-label.is-selected { outline: 3px solid #294e3c; outline-offset: 2px; }
+.productivity-map-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+.productivity-map-metrics > div { display: grid; gap: .25rem; align-content: start; padding: .9rem 1rem; border: 1px solid var(--line); border-radius: .78rem; background: #f6f9f3; }
+.productivity-map-metrics span, .productivity-map-metrics small { color: var(--muted); font-size: .88rem; }
+.productivity-map-metrics strong { font: 800 clamp(1.1rem, 2.6vw, 1.65rem)/1.22 Manrope, system-ui, sans-serif; color: var(--pine); }
+.productivity-map-actions { display: flex; justify-content: space-between; align-items: center; gap: .8rem; }
+.productivity-map-actions p { color: var(--muted); font-size: .88rem; }
+.productivity-map-actions .button { flex: none; }
+.productivity-map-location-links { display: flex; flex-wrap: wrap; gap: .45rem; }
+.productivity-table-filters { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem 1rem; padding: .8rem 1.15rem; }
+.productivity-table-filters .field { flex: 1 1 13rem; max-width: 29rem; }
+.productivity-table-filters > label:not(.field) { padding: .62rem 0; color: var(--muted); font-size: .88rem; }
+.productivity-trend { display: grid; gap: .75rem; min-width: 0; padding: 1rem; border: 1px solid var(--line); border-radius: .78rem; }
+.productivity-trend-heading { display: flex; align-items: start; gap: .7rem; justify-content: space-between; flex-wrap: wrap; }
+.productivity-trend h3 { color: var(--pine); font-size: 1rem; }
+.productivity-trend p { color: var(--muted); font-size: .88rem; }
+.productivity-change { color: var(--green-dark); font-size: .88rem; font-weight: 700; }
+.productivity-trend-chart { display: block; width: min(100%, 44rem); height: auto; overflow: visible; }
+.productivity-axis line { stroke: #dce7dc; stroke-width: 1; }
+.productivity-axis text, text.productivity-axis { fill: #52655a; font: 12px "DM Sans", system-ui, sans-serif; }
+.productivity-trend-chart polyline { stroke: #25724d; stroke-width: 3; stroke-linejoin: round; fill: none; }
+.productivity-trend-chart circle { stroke: #fff; stroke-width: 2; fill: #25724d; }
+.productivity-history { min-width: 0; }
+.productivity-history summary { color: var(--green-dark); cursor: pointer; font-weight: 700; }
+.productivity-history .table-scroll { margin-top: .55rem; }
+.productivity-history-table { width: 100%; border-collapse: collapse; font-size: .88rem; text-align: left; }
+.productivity-history-table th, .productivity-history-table td { min-width: 7rem; padding: .65rem .8rem; border-bottom: 1px solid var(--line); }
+.productivity-history-table th { color: var(--muted); background: #f6f9f3; }
+.productivity-history-table td small { display: block; margin-top: .15rem; color: var(--muted); font-size: .82rem; }
+.productivity-selected-row { background: #f4f9ef; }
+
+@media (max-width: 680px) {
+  .productivity-map-content { padding: .85rem; }
+  .productivity-map-controls { grid-template-columns: minmax(0, 1fr) minmax(7rem, 9rem); }
+  .productivity-map-canvas { min-height: 20rem; height: 48vh; }
+  .productivity-map-metrics { grid-template-columns: 1fr; }
+  .productivity-map-actions { align-items: start; flex-direction: column; }
+  .productivity-trend-chart { min-height: 8rem; }
+}

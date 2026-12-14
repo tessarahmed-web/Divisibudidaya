@@ -34,17 +34,17 @@ var TABLES = {
   },
   seasons: {
     sheet: "Musim Tanam",
-    cols: { id: "t", plot_id: "t", start_date: "t", stage: "t", expected_harvest_date: "t", expected_kg: "n", notes: "t", created_at: "n" },
+    cols: { id: "t", plot_id: "t", start_date: "t", stage: "t", expected_harvest_date: "t", expected_kg: "n", variety: "t", variety_days: "n", harvest_adjustment_days: "n", productivity_kg_ha: "n", notes: "t", created_at: "n" },
   },
   inspections: {
     sheet: "Pengamatan",
-    cols: { id: "t", plot_id: "t", date: "t", condition: "t", finding: "t", notes: "t", photo_id: "t", created_at: "n" },
+    cols: { id: "t", plot_id: "t", date: "t", condition: "t", finding: "t", season_id: "t", damage_pct: "n", recommendations: "t", notes: "t", photo_id: "t", created_at: "n" },
   },
   loans: {
     sheet: "Pinjaman Saprodi",
     cols: {
       id: "t", plot_id: "t", farmer_id: "t", date: "t", item: "t", quantity: "n", unit: "t", unit_price: "n", payment: "t",
-      paid_amount: "n", notes: "t", created_at: "n",
+      paid_amount: "n", inspection_id: "t", recommendation_id: "t", notes: "t", created_at: "n",
     },
   },
   harvests: {
@@ -69,7 +69,7 @@ var TABLES = {
 // Pintu masuk Web App
 // ---------------------------------------------------------------------------
 function doGet() {
-  return json({ ok: true, app: "Sirtanio Budidaya" });
+  return json({ ok: true, app: "Sirtanio Budidaya", schemaVersion: 2 });
 }
 
 function doPost(e) {
@@ -216,6 +216,8 @@ Db.prototype.sheet = function (table) {
   var current = sheet.getLastColumn() ? sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0] : [];
   var missing = headers.filter(function (h) { return current.indexOf(h) < 0; });
   if (missing.length) {
+    var extra = current.length + missing.length - sheet.getMaxColumns();
+    if (extra > 0) sheet.insertColumnsAfter(sheet.getMaxColumns(), extra);
     sheet.getRange(1, current.length + 1, 1, missing.length).setValues([missing]).setFontWeight("bold");
   }
   return sheet;
@@ -489,23 +491,37 @@ function publicPlot(p) {
   };
 }
 
-function publicSeason(s) {
+function publicSeason(s, db) {
+  var damage = null, estimate = s.expected_kg;
+  if (db) {
+    if (!db.latestDamage) {
+      db.latestDamage = {};
+      db.all("inspections").slice().sort(byDesc("date", "created_at", "id")).forEach(function (i) {
+        if (i.season_id && i.damage_pct != null && !hasOwn(db.latestDamage, i.season_id)) db.latestDamage[i.season_id] = i.damage_pct;
+      });
+    }
+    damage = db.latestDamage[s.id] ?? null;
+    if (s.productivity_kg_ha != null) estimate = db.get("plots", s.plot_id).area * s.productivity_kg_ha * (1 - (damage || 0) / 100);
+  }
   return {
     id: s.id, plotId: s.plot_id, notes: s.notes, startDate: s.start_date, stage: s.stage,
-    expectedHarvestDate: s.expected_harvest_date, expectedKg: s.expected_kg,
+    expectedHarvestDate: s.expected_harvest_date, expectedKg: estimate, damagePct: damage,
+    variety: s.variety || null, varietyDays: s.variety_days, harvestAdjustmentDays: s.harvest_adjustment_days || 0,
+    productivityKgHa: s.productivity_kg_ha,
   };
 }
 
 function publicInspection(i) {
   return {
     id: i.id, plotId: i.plot_id, notes: i.notes, date: i.date, condition: i.condition, finding: i.finding || "umum",
+    seasonId: i.season_id || null, damagePct: i.damage_pct, recommendations: parseList(i.recommendations),
     photoUrl: photoUrl(i.photo_id),
   };
 }
 
 function publicLoan(l, settled) {
   return {
-    id: l.id, plotId: l.plot_id, notes: l.notes, date: l.date, farmerId: l.farmer_id, item: l.item, quantity: l.quantity,
+    id: l.id, plotId: l.plot_id || null, inspectionId: l.inspection_id || null, recommendationId: l.recommendation_id || null, notes: l.notes, date: l.date, farmerId: l.farmer_id, item: l.item, quantity: l.quantity,
     unit: l.unit, unitPrice: l.unit_price, payment: l.payment, paidAmount: l.paid_amount, settledFromHarvest: settled || 0,
   };
 }
@@ -519,7 +535,11 @@ function parseList(text) {
   }
 }
 
-function publicHarvest(h) {
+function publicHarvest(h, db) {
+  if (db && h.actual_kg == null && h.season_id) {
+    var season = db.get("seasons", h.season_id);
+    if (season) h = Object.assign({}, h, { expected_kg: publicSeason(season, db).expectedKg ?? h.expected_kg });
+  }
   return {
     id: h.id, plotId: h.plot_id, notes: h.notes, date: h.date, seasonId: h.season_id || "", jam: h.jam, responsible: h.responsible,
     pic: h.pic, vehicle: h.vehicle, laborCost: h.labor_cost, transportCost: h.transport_cost, otherCosts: parseList(h.other_costs),
@@ -795,7 +815,7 @@ var MON = {
 
 function monitoringPublic(db, table, record) {
   if (table === "loans") return publicLoan(record, settledByLoan(db)[record.id]);
-  return MON[table].toPublic(record);
+  return MON[table].toPublic(record, db);
 }
 
 function readOtherCosts(value) {
@@ -818,15 +838,125 @@ function monitoringInput(r, table) {
   return jsonBody(r);
 }
 
-function monitoringFields(db, table, input) {
-  var plotId = readId(input.plotId, "lahan");
-  if (!db.get("plots", plotId)) throw new ApiError(409, "Lahan yang dipilih sudah tidak tersedia.");
-  if (table === "inspections") return inspectionFields(input, plotId);
+const SEED_VARIETIES = [
+  "Benih A3 Merah",
+  "Benih A2 Merah",
+  "Benih Berlian putih",
+  "Benih hitam pekat",
+  "Benih hitam melik",
+  "Benih Unggul nasional",
+];
+
+const LITER_PRODUCTS = [
+  "Coryne",
+  "Pseudonomas fluorescence",
+  "Vertylisium",
+  "Metarizium",
+  "Beuveria",
+  "Pasmapan",
+];
+
+const SAPRODI_ITEMS = [
+  ...SEED_VARIETIES,
+  "Pupuk organik",
+  ...LITER_PRODUCTS,
+  "Nematoda",
+  "Lainnya",
+];
+
+const saprodiUnits = new Map([
+  ...SEED_VARIETIES.map((item) => [item, "Kg"]),
+  ["Pupuk organik", "Kg"],
+  ...LITER_PRODUCTS.map((item) => [item, "Liter"]),
+  ["Nematoda", "Sachet"],
+]);
+
+function saprodiUnit(item) {
+  return saprodiUnits.get(item.trim());
+}
+
+function readRecommendations(value, previous = []) {
+  if (typeof value === "string") {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      throw new ApiError(400, "Format rekomendasi saprodi tidak valid.");
+    }
+  }
+  if (!Array.isArray(value) || value.length > SAPRODI_ITEMS.length) {
+    throw new ApiError(400, "Pilih rekomendasi dari daftar saprodi yang tersedia.");
+  }
+  const ids = new Set();
+  const items = new Set();
+  const previousById = new Map(previous.map((entry) => [entry.id, entry]));
+  return JSON.stringify(value.map((entry) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new ApiError(400, "Format rekomendasi saprodi tidak valid.");
+    }
+    const id = readId(entry.id, "rekomendasi saprodi");
+    const item = readChoice(entry.item, "saprodi", SAPRODI_ITEMS);
+    if (ids.has(id) || items.has(item)) throw new ApiError(400, "Saprodi yang sama hanya dapat direkomendasikan sekali per pengamatan.");
+    ids.add(id);
+    items.add(item);
+    const quantity = readNumber(entry.quantity, "Jumlah rekomendasi", { positive: true });
+    if (quantity > 1000000) throw new ApiError(400, "Jumlah rekomendasi maksimal 1.000.000.");
+    const prior = previousById.get(id);
+    const automaticUnit = saprodiUnit(item);
+    const unit = automaticUnit
+      ? (prior?.item === item ? prior.unit ?? automaticUnit : automaticUnit)
+      : readText(entry.unit, "Satuan rekomendasi", 40, true);
+    const recommendation = { id, item, quantity, unit };
+    if (item === "Lainnya") recommendation.detail = readText(entry.detail, "Nama saprodi lainnya", 120, true);
+    return recommendation;
+  }));
+}
+
+function monitoringFields(db, table, input, old) {
+  var plotId = table === "loans" && !input.plotId ? "" : readId(input.plotId, "lahan");
+  var plot = plotId && db.get("plots", plotId);
+  if (plotId && !plot) throw new ApiError(409, "Lahan yang dipilih sudah tidak tersedia.");
+  if (table === "inspections") {
+    var observation = inspectionFields(input, plotId);
+    var linked = hasOwn(input, "seasonId") ? input.seasonId : old?.season_id;
+    observation.season_id = linked ? readId(linked, "musim tanam") : "";
+    if (linked && db.get("seasons", linked)?.plot_id !== plotId) throw new ApiError(409, "Musim tanam tidak sesuai lahan.");
+    if (hasOwn(input, "damagePct")) {
+      var damage = input.damagePct;
+      observation.damage_pct = readNumber(damage == null || damage === "" ? null : Number(damage), "Kerusakan", { percentage: true, nullable: true });
+    }
+    var previous = parseList(old?.recommendations);
+    observation.recommendations = readRecommendations(input.recommendations ?? previous, previous);
+    var next = parseList(observation.recommendations);
+    db.all("loans").forEach(function (loan) {
+      if (!old || loan.inspection_id !== old.id) return;
+      var match = function (entry) { return entry.id === loan.recommendation_id; };
+      if (old.plot_id !== plotId || JSON.stringify(previous.find(match)) !== JSON.stringify(next.find(match)))
+        throw new ApiError(409, "Rekomendasi yang sudah diverifikasi tidak bisa diubah atau dihapus.");
+    });
+    return observation;
+  }
   var f = { plot_id: plotId, notes: readText(input.notes, "Catatan", 2000, false) };
 
   if (table === "seasons") {
     f.start_date = readDate(input.startDate, "Tanggal mulai");
     f.expected_harvest_date = readDate(input.expectedHarvestDate, "Perkiraan tanggal panen", true);
+    var age = hasOwn(input, "varietyDays") ? input.varietyDays : old?.variety_days ?? null;
+    var shift = input.harvestAdjustmentDays ?? old?.harvest_adjustment_days ?? 0;
+    if (!Number.isInteger(shift) || Math.abs(shift) > 999 || (age === null && shift !== 0))
+      throw new ApiError(400, "Penyesuaian panen tidak valid.");
+    if (age !== null) {
+      if (!Number.isInteger(age) || age < 1 || age > 1000 || age + shift < 1 || age + shift > 1000)
+        throw new ApiError(400, "Umur panen harus antara 1 dan 1.000 hari.");
+      f.expected_harvest_date = readDate(new Date(Date.parse(f.start_date + "T00:00:00Z") + (age + shift) * 86400000).toISOString().slice(0, 10), "Tanggal panen");
+    }
+    f.variety_days = age;
+    f.harvest_adjustment_days = shift;
+    if (hasOwn(input, "variety")) f.variety = input.variety ? readChoice(input.variety, "varietas", SEED_VARIETIES) : "";
+    if (hasOwn(input, "productivityKgHa")) {
+      f.productivity_kg_ha = readNumber(input.productivityKgHa, "Produktivitas", { nullable: true });
+      if (f.productivity_kg_ha > 1000000) throw new ApiError(400, "Produktivitas maksimal 1.000.000 kg/ha.");
+    }
+    if (old && old.plot_id !== plotId) checkSeasonLinks(db, old.id);
     if (f.expected_harvest_date && f.expected_harvest_date < f.start_date) {
       throw new ApiError(400, "Perkiraan panen harus pada atau setelah tanggal mulai musim tanam.");
     }
@@ -850,7 +980,23 @@ function monitoringFields(db, table, input) {
     f.farmer_id = farmerId;
     f.item = readText(input.item, "Nama barang", 120, true);
     f.quantity = quantity;
-    f.unit = readText(input.unit, "Satuan", 40, true);
+    f.inspection_id = input.inspectionId ? readId(input.inspectionId, "pengamatan") : "";
+    f.recommendation_id = input.recommendationId ? readId(input.recommendationId, "rekomendasi") : "";
+    if (!!f.inspection_id !== !!f.recommendation_id || (old?.recommendation_id &&
+        (old.recommendation_id !== f.recommendation_id || old.inspection_id !== f.inspection_id)))
+      throw new ApiError(409, "Tautan rekomendasi tidak sesuai.");
+    if (f.inspection_id) {
+      var inspection = db.get("inspections", f.inspection_id);
+      var rec = parseList(inspection?.recommendations).find(function (item) { return item.id === f.recommendation_id; });
+      if (!plot || inspection?.plot_id !== plotId || !rec || ![plot.farmer_id, plot.owner_id, old?.farmer_id].includes(farmerId) ||
+          (rec.item === "Lainnya" ? rec.detail : rec.item) !== f.item)
+        throw new ApiError(409, "Petani, lahan, atau barang tidak cocok dengan rekomendasi.");
+      if (db.all("loans").some(function (loan) { return loan.id !== old?.id && loan.recommendation_id === rec.id; }))
+        throw new ApiError(409, "Rekomendasi sudah diverifikasi.");
+      f.unit = rec.unit;
+    } else {
+      f.unit = (old?.item === f.item && old.unit && saprodiUnit(f.item) ? old.unit : saprodiUnit(f.item)) || readText(input.unit, "Satuan", 40, true);
+    }
     f.unit_price = unitPrice;
     f.payment = readChoice(input.payment, "metode pembayaran", ["tunai", "utang"]);
     f.paid_amount = paid;
@@ -871,11 +1017,15 @@ function monitoringFields(db, table, input) {
   f.responsible = readText(input.responsible, "Penanggung jawab", 120, false);
   f.pic = readText(input.pic, "Petugas", 120, false);
   f.vehicle = readText(input.vehicle, "Kendaraan", 120, false);
-  f.labor_cost = readNumber(input.laborCost, "Biaya tenaga kerja");
-  f.transport_cost = readNumber(input.transportCost, "Biaya angkut");
-  f.other_costs = readOtherCosts(input.otherCosts);
+  f.labor_cost = readNumber(input.laborCost ?? old?.labor_cost ?? 0, "Biaya tenaga kerja");
+  f.transport_cost = readNumber(input.transportCost ?? old?.transport_cost ?? 0, "Biaya angkut");
+  f.other_costs = readOtherCosts(input.otherCosts ?? parseList(old?.other_costs));
   f.expected_kg = readNumber(input.expectedKg, "Perkiraan berat", { nullable: true });
   f.actual_kg = readNumber(input.actualKg, "Berat aktual", { nullable: true });
+  if (seasonId && f.actual_kg != null) {
+    f.expected_kg = old?.actual_kg != null && old.season_id === seasonId
+      ? old.expected_kg : publicSeason(db.get("seasons", seasonId), db).expectedKg ?? f.expected_kg;
+  }
   f.price_per_kg = readNumber(input.pricePerKg, "Harga per kilogram", { nullable: true });
   f.hampa_pct = readNumber(input.hampaPct, "Persentase hampa", { percentage: true, nullable: true });
   f.water_pct = readNumber(input.waterPct, "Kadar air", { percentage: true, nullable: true });
@@ -922,8 +1072,8 @@ function checkHarvest(db, old, f, newPhotoId) {
 
 function writeMonitoring(db, table, r, id) {
   var input = monitoringInput(r, table);
-  var f = monitoringFields(db, table, input);
   var old = id ? db.get(table, id) : null;
+  var f = monitoringFields(db, table, input, old);
   if (id && !old) throw new ApiError(404, MON[table].label + " tidak ditemukan.");
   var creating = !id;
   var recordId = id || Utilities.getUuid();
@@ -965,12 +1115,18 @@ function writeMonitoring(db, table, r, id) {
   return { status: creating ? 201 : 200, data: monitoringPublic(db, table, saved) };
 }
 
+function checkSeasonLinks(db, id) {
+  if (["harvests", "inspections"].some(function (table) {
+    return db.all(table).some(function (row) { return row.season_id === id; });
+  })) throw new ApiError(409, "Musim tanam masih terhubung ke panen atau pengamatan.");
+}
+
 function deleteMonitoring(db, table, id) {
   var record = db.get(table, id);
   if (!record) throw new ApiError(404, MON[table].label + " tidak ditemukan.");
-  if (table === "seasons" && db.all("harvests").some(function (h) { return h.season_id === id; })) {
-    throw new ApiError(409, "Musim tanam masih terhubung ke catatan panen atau lahan tidak tersedia.");
-  }
+  if (table === "seasons") checkSeasonLinks(db, id);
+  if (table === "inspections" && db.all("loans").some(function (loan) { return loan.inspection_id === id; }))
+    throw new ApiError(409, "Pengamatan sudah memiliki realisasi saprodi.");
   if (table === "loans" && loanHasHistory(db, id)) throw new ApiError(409, LOAN_HISTORY);
   if (table === "harvests" && db.all("harvest_payments").some(function (p) { return p.harvest_id === id; })) {
     throw new ApiError(409, "Panen ini memiliki riwayat pembayaran dan tidak bisa dihapus.");
@@ -985,10 +1141,10 @@ function handleMonitoring(r) {
   var db = new Db();
   if (r.path === "/api/monitoring" && r.method === "GET") {
     var settled = settledByLoan(db);
-    var data = {};
+    var data = { schemaVersion: 2 };
     Object.keys(MON).forEach(function (table) {
       var rows = db.all(table).slice().sort(byDesc(MON[table].dateCol, "created_at", "id"));
-      data[table] = rows.map(function (row) { return table === "loans" ? publicLoan(row, settled[row.id]) : MON[table].toPublic(row); });
+      data[table] = rows.map(function (row) { return table === "loans" ? publicLoan(row, settled[row.id]) : MON[table].toPublic(row, db); });
     });
     data.settlements = db.all("harvests").map(function (h) { return settlementFor(db, h); });
     return { status: 200, data: data };
@@ -1053,7 +1209,7 @@ function samePayment(saved, next) {
   return next.deductions.every(function (d) { return amounts[d.loanId] === d.amount; });
 }
 
-function paymentDetails(db, harvestId) {
+function paymentDetails(db, harvestId, farmerId) {
   var harvest = db.get("harvests", harvestId);
   if (!harvest) throw new ApiError(404, "Catatan panen tidak ditemukan.");
   var plot = db.get("plots", harvest.plot_id) || {};
@@ -1063,9 +1219,10 @@ function paymentDetails(db, harvestId) {
   var applied = appliedFor(db, harvestId);
   var payable = payableAmount(harvest);
   var settled = settledByLoan(db);
-  var loans = db.all("loans").filter(function (l) { return l.payment === "utang" && l.plot_id === harvest.plot_id; })
+  var payee = active.length ? active[0].farmer_id : farmerId || plot.owner_id || plot.farmer_id;
+  var loans = db.all("loans").filter(function (l) { return l.payment === "utang" && l.farmer_id === payee; })
     .map(function (l) {
-      return { id: l.id, farmerId: l.farmer_id, item: l.item, date: l.date, balance: round2(l.quantity * l.unit_price - l.paid_amount - (settled[l.id] || 0)) };
+      return { id: l.id, plotId: l.plot_id || null, farmerId: l.farmer_id, item: l.item, date: l.date, balance: round2(l.quantity * l.unit_price - l.paid_amount - (settled[l.id] || 0)) };
     })
     .filter(function (l) { return l.balance > 0; })
     .sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : a.id < b.id ? -1 : 1; });
@@ -1107,8 +1264,8 @@ function createPayment(db, payment) {
   var settled = settledByLoan(db);
   var stored = payment.deductions.map(function (d) {
     var loan = db.get("loans", d.loanId);
-    if (!loan || loan.plot_id !== harvest.plot_id || loan.farmer_id !== payment.farmerId || loan.payment !== "utang") {
-      throw new ApiError(409, "Pilih pinjaman saprodi milik petani penerima pada lahan ini.");
+    if (!loan || loan.farmer_id !== payment.farmerId || loan.payment !== "utang") {
+      throw new ApiError(409, "Pilih pinjaman saprodi milik petani penerima.");
     }
     if (d.amount > round2(loan.quantity * loan.unit_price - loan.paid_amount - (settled[loan.id] || 0))) {
       throw new ApiError(409, "Potongan melebihi sisa salah satu pinjaman saprodi. Muat ulang riwayat untuk melihat saldo terbaru.");
@@ -1161,7 +1318,7 @@ function handleHarvestPayments(r) {
       }
       var harvestId = q.harvestId;
       if (typeof harvestId !== "string" || !UUID.test(harvestId)) throw new ApiError(400, "Catatan panen tidak valid.");
-      return { status: 200, data: paymentDetails(db, harvestId) };
+      return { status: 200, data: paymentDetails(db, harvestId, q.farmerId) };
     }
     if (r.method === "POST") return createPayment(db, normalizedPayment(jsonBody(r)));
     throw new ApiError(405, "Metode tidak tersedia.");
