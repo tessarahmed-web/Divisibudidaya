@@ -103,6 +103,15 @@ async function paymentRequest(path: string, body?: object, signal?: AbortSignal)
   if (!result || !Array.isArray(result.payments) || !Array.isArray(result.loans)) {
     throw new Error("Tanggapan belum bisa dibaca. Muat ulang riwayat pembayaran.");
   }
+  // Older Apps Script deployments omit the ID used to filter loan balances.
+  if (result.loanFarmerId == null) {
+    const requested = new URL(path, window.location.origin).searchParams.get("farmerId");
+    const owner = result.payeeId || requested || result.defaultFarmerId;
+    if (!owner || !result.loans.every((loan: { farmerId: string }) => loan?.farmerId === owner)) {
+      throw new Error("Saldo pinjaman tidak sesuai dengan penerima. Muat ulang riwayat pembayaran.");
+    }
+    result.loanFarmerId = owner;
+  }
   return result as PaymentDetail;
 }
 

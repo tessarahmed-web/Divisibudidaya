@@ -38,9 +38,12 @@ test("Simulated transactions use the same permissions and settlement rules", () 
   const m=api("finance","monitoring").data;
   const h=m.harvests.find(h=>h.actualKg);
   const loan=m.loans[0];
+  const detail=api("finance","harvest-payments",undefined,"GET",{harvestId:h.id}).data;
+  assert.equal(detail.loanFarmerId,loan.farmerId);
   const payment={id:crypto.randomUUID(),harvestId:h.id,farmerId:loan.farmerId,date:h.date,cashAmount:500000,deductions:[{loanId:loan.id,amount:300000}]};
   const paid=api("finance","harvest-payments",payment);
   assert.equal(paid.data.debtDeducted,300000);
+  assert.equal(paid.data.loanFarmerId,loan.farmerId);
   assert.equal(api("admin","monitoring").data.loans[0].settledFromHarvest,300000);
   assert.equal(api("admin","activity").data[0].pengguna,"SIM-FINANCE");
 });

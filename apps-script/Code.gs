@@ -1375,6 +1375,7 @@ function paymentDetails(db, harvestId, farmerId) {
     defaultFarmerId: plot.owner_id || plot.farmer_id || null,
     payableAmount: payable,
     payeeId: active.length ? active[0].farmer_id : null,
+    loanFarmerId: payee,
     cashPaid: applied.cash / 100,
     debtDeducted: applied.debt / 100,
     remainingAmount: payable === null ? null : Math.max(0, Math.round(payable * 100) - applied.applied) / 100,
