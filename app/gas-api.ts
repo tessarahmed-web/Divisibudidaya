@@ -1,4 +1,5 @@
 import { GAS_URL } from "./config";
+import { simulation, practiceKey, practiceUser, leavePractice } from "./simulation";
 
 // Semua panggilan ke /api/... diteruskan ke Google Apps Script, jadi komponen tampilan
 // tidak perlu diubah. Foto dikirim sebagai base64 di dalam JSON.
@@ -19,6 +20,7 @@ function storage(): Storage | null {
 }
 
 export function getSession(): { token: string; user: SessionUser } | null {
+  if (simulation) return { token: "", user: practiceUser() };
   const store = storage();
   const token = store?.getItem(TOKEN_KEY);
   const user = store?.getItem(USER_KEY);
@@ -31,6 +33,7 @@ export function getSession(): { token: string; user: SessionUser } | null {
 }
 
 export function clearSession() {
+  if (simulation) return leavePractice();
   monitoringReady = false;
   storage()?.removeItem(TOKEN_KEY);
   storage()?.removeItem(USER_KEY);
@@ -41,6 +44,14 @@ export function isConfigured() {
 }
 
 async function callGas(payload: object): Promise<{ status: number; data: unknown }> {
+  if (simulation) {
+    try {
+      const { simulate } = await import("virtual:simulation");
+      return simulate(payload, practiceUser(), sessionStorage, practiceKey);
+    } catch {
+      return { status: 503, data: { error: "Mode simulasi tidak tersedia. Muat ulang halaman." } };
+    }
+  }
   if (!isConfigured()) {
     return { status: 503, data: { error: "Alamat Apps Script belum diisi di app/config.ts." } };
   }

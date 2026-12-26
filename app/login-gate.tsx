@@ -72,6 +72,10 @@ export default function LoginGate({ children }: { children: ReactNode }) {
         <button className="button button-primary login-submit" type="submit" disabled={busy}>
           {busy ? "Memeriksa…" : "Masuk"}
         </button>
+        <div className="practice-entry">
+          <a className="button button-secondary" href="?simulasi=1">Coba simulasi</a>
+          <small>Latihan tanpa PIN dengan data contoh. Perubahan hanya tersimpan di tab ini.</small>
+        </div>
       </form>
     </div>
   );

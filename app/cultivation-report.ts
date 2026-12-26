@@ -1,3 +1,4 @@
+import { simulation } from "./simulation";
 import type { jsPDF } from "jspdf";
 import { latestInspections, plotProgress, saprodiCents } from "./farm-monitoring-data";
 import { calculateRefaction } from "./harvest-refaction";
@@ -114,7 +115,7 @@ function createReportLayout(document: jsPDF, currentDate: string, period: string
     document.addPage();
     box(0, 0, pageWidth, 6, COLORS.green);
     font(12, COLORS.green, "bold");
-    document.text("Laporan Budidaya Sirtanio", MARGIN, 34);
+    document.text(simulation ? "SIMULASI - Laporan Budidaya" : "Laporan Budidaya Sirtanio", MARGIN, 34);
     font(9, COLORS.muted);
     document.text(period, pageWidth - MARGIN, 34, { align: "right" });
     line(MARGIN, 46, contentWidth);
@@ -234,7 +235,7 @@ function createReportLayout(document: jsPDF, currentDate: string, period: string
       document.setPage(page);
       line(MARGIN, pageHeight - 39, contentWidth);
       font(8, COLORS.muted);
-      document.text("Sirtanio Integrated Farming System", MARGIN, pageHeight - 24);
+      document.text(simulation ? "SIMULASI - DATA LATIHAN" : "Sirtanio Integrated Farming System", MARGIN, pageHeight - 24);
       document.text("Halaman " + page + " / " + pages, pageWidth - MARGIN, pageHeight - 24, { align: "right" });
     }
   }
@@ -454,5 +455,5 @@ export async function downloadCultivationReport(registry: Registry, monitoring: 
   }), "Belum ada hasil timbang untuk menghitung produktivitas bulan ini.");
 
   report.footer();
-  await document.save("Laporan-Budidaya-Sirtanio-" + month + ".pdf", { returnPromise: true });
+  await document.save((simulation ? "SIMULASI-" : "") + "Laporan-Budidaya-Sirtanio-" + month + ".pdf", { returnPromise: true });
 }

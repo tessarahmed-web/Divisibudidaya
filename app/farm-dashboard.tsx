@@ -1,4 +1,5 @@
 import { admin, role, money, editable } from "./gas-api";
+import { simulation } from "./simulation";
 import { Accounts, labels } from "./access";
 import { useEffect, useRef, useState } from "react";
 import { clearSession, getSession } from "./gas-api";
@@ -122,7 +123,7 @@ const INSPECTION_CONDITIONS: Record<Inspection["condition"], string> = {
   kritis: "Kritis",
 };
 
-function allowed(view: View) { return view === "akses" ? admin() : view !== "saprodi" || money(); }
+function allowed(view: View) { return view === "akses" ? admin() && !simulation : view !== "saprodi" || money(); }
 
 function getRoute(): Route {
   if (typeof window === "undefined") return { view: "ringkasan" };
@@ -879,6 +880,7 @@ export default function FarmDashboard() {
         </div>
         <nav className="nav" aria-label="Navigasi utama">
           <p className="nav-label">Budidaya</p>
+          {!simulation && <a className="nav-button" href="?simulasi=1"><Icon name="grid" /> Coba simulasi</a>}
           {(Object.entries(VIEWS) as [View, typeof VIEWS[View]][]).filter(([key]) => allowed(key)).map(([key, item]) => (
             <button
               className={"nav-button" + (view === key ? " is-active" : "")}

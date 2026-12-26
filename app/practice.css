@@ -1,0 +1,19 @@
+.practice-entry { display:grid; gap:8px; border-top:1px solid #dae4db; padding-top:14px; text-align:center }
+.practice-entry small { line-height:1.5; color:#51675a }
+.practice-entry a { text-decoration:none }
+.practice-shell { --practice-height:54px; padding-top:var(--practice-height) }
+.practice-bar { position:fixed; inset:0 0 auto; height:var(--practice-height); z-index:50; display:flex; justify-content:center; align-items:center; gap:12px; background:#ffdf91; color:#39290d; box-shadow:0 1px 5px #45320e26; font-size:14px; padding:0 12px }
+.practice-bar strong { letter-spacing:.09em; font-weight:850 }
+.practice-bar button,.practice-bar select { background:#fff9e9; color:inherit; border:1px solid #b08a40; border-radius:8px; padding:7px 10px; font:inherit; cursor:pointer }
+.practice-bar button:last-child { background:#473410; color:white }
+.practice-shell .topbar,.practice-shell .sidebar { top:var(--practice-height) }
+.practice-shell .sidebar { min-height:calc(100dvh - var(--practice-height)); max-height:calc(100dvh - var(--practice-height)) }
+.practice-shell .topbar-logout,.practice-shell .access-view header button { display:none }
+.practice-shell dialog[open]::before { content:"SIMULASI  /  DATA LATIHAN"; display:block; background:#ffdf91; color:#39290d; font-size:12px; font-weight:bold; text-align:center; padding:6px }
+@media(max-width:880px) { .practice-bar span { display:none } }
+@media(max-width:520px) {
+  .practice-bar { font-size:12px; gap:5px; padding:0 5px }
+  .practice-bar strong { letter-spacing:0 }
+  .practice-bar button,.practice-bar select { padding:8px 5px; min-width:0 }
+  .practice-bar select { max-width:38vw }
+}
